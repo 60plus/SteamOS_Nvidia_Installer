@@ -16,22 +16,38 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
 
-def bundled_support():
+def bundled_support(native_compositor_dir):
     # Keep the archive contract accepted by public 0.1.0/0.1.1 updaters.
     # Their existing apply step sources this signed script before installing units.
     function = '''
-# Generated from the Steam UI helpers in scripts/ by the release builder.
-pc_install_bundled_notification_renderer() {
+# Generated from the compositor source and verified artifacts by the release builder.
+pc_install_bundled_native_compositor() {
   local root="$1" target staged
   mkdir -p "$root/usr/lib/steamos-nvidia" || return 1
 '''
-    for name in ('notification-renderer.py', 'embedded-theme-bridge.py',
-                 'embedded-theme-bridge.js', 'css-loader-snapshot.py'):
-        helper = (ROOT / 'scripts' / name).read_bytes()
+    if native_compositor_dir is None:
+        raise ValueError('A native compositor artifact is required')
+    native_compositor_dir = Path(native_compositor_dir)
+    metadata = json.loads((native_compositor_dir / 'native-compositor-build.json').read_text())
+    if metadata['commit'] != 'ec0bc2c6665f3b34d5ffe8150102463219050130':
+        raise ValueError('Unreviewed native compositor source')
+    if set(metadata['files']) != {'steamwebhelper-nv-tfp-vk.so', 'nvtfp-helper'}:
+        raise ValueError('Incomplete native compositor artifact')
+    for name, expected in metadata['files'].items():
+        if hashlib.sha256((native_compositor_dir / name).read_bytes()).hexdigest() != expected:
+            raise ValueError('Native compositor checksum mismatch: ' + name)
+    entries = [(name, ROOT / 'scripts' / name, 0o755 if name.endswith('.sh') else 0o644)
+               for name in ('native-compositor.py', 'legacy-ui-migration.py', 'gpu-helper.sh', 'gpu-launcher.sh')]
+    entries += [('native-compositor/' + name, native_compositor_dir / name, mode)
+                for name, mode in (('steamwebhelper-nv-tfp-vk.so', 0o755), ('nvtfp-helper', 0o755),
+                                   ('native-compositor-build.json', 0o644), ('steam-nvtfp-LICENSE', 0o644))]
+    for name, path, mode in entries:
+        helper = path.read_bytes()
         encoded = base64.b64encode(helper).decode()
         sha = hashlib.sha256(helper).hexdigest()
         function += f'''
   target="$root/usr/lib/steamos-nvidia/{name}"
+  mkdir -p "$(dirname "$target")" || return 1
   staged="$(mktemp "$target.XXXXXX")" || return 1
   if ! printf '%s' '{encoded}' | base64 -d > "$staged"; then
     rm -f "$staged"; return 1
@@ -39,13 +55,13 @@ pc_install_bundled_notification_renderer() {
   if [[ $(sha256sum "$staged" | cut -d ' ' -f1) != {sha} ]]; then
     rm -f "$staged"; return 1
   fi
-  chmod 644 "$staged" && mv "$staged" "$target" || {{ rm -f "$staged"; return 1; }}
+  chmod {mode:o} "$staged" && mv "$staged" "$target" || {{ rm -f "$staged"; return 1; }}
 '''
     function += '}\n'
     return (ROOT / 'lib/pc-support.sh').read_bytes() + function.encode()
 
 
-def build(output, version, steamos, notes, key, mangoapp_dir=None, gamescope_dir=None):
+def build(output, version, steamos, notes, key, mangoapp_dir=None, gamescope_dir=None, native_compositor_dir=None):
     if not m.VERSION_RE.fullmatch(version):
         raise ValueError('Invalid release version')
     output.mkdir(parents=True, exist_ok=False)
@@ -61,7 +77,7 @@ def build(output, version, steamos, notes, key, mangoapp_dir=None, gamescope_dir
                 contents[name] = (sources[group] / name).read_bytes()
             continue
         if name == 'pc-support.sh':
-            contents[name] = bundled_support()
+            contents[name] = bundled_support(native_compositor_dir)
         elif name == 'repatch.sh':
             contents[name] = (installer.split("<<'REPATCH'\n", 1)[1].split('\nREPATCH\n', 1)[0] + '\n').encode()
         elif name == 'steamos-update':
@@ -94,7 +110,8 @@ if __name__ == '__main__':
     parser.add_argument('--notes', type=Path, required=True)
     parser.add_argument('--mangoapp-dir', type=Path, help='Include a built overlay artifact and its provenance/license')
     parser.add_argument('--gamescope-dir', type=Path, help='Include a built Gamescope artifact and its provenance/license')
+    parser.add_argument('--native-compositor-dir', type=Path, required=True, help='Built native GPU compositor artifact')
     parser.add_argument('--signing-key', type=Path, required=True)
     args = parser.parse_args()
     build(args.output, args.version, args.steamos, args.notes.read_text(), args.signing_key,
-          args.mangoapp_dir, args.gamescope_dir)
+          args.mangoapp_dir, args.gamescope_dir, args.native_compositor_dir)

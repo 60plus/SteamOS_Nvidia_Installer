@@ -112,6 +112,9 @@ probe "Safe Graphics" steamos-nvidia-safe-graphics status
 probe 'Bluetooth audio resume' systemctl --user --no-pager status steamos-nvidia-bluetooth-resume.service
 probe 'Bluetooth audio resume log' journalctl --user -b -u steamos-nvidia-bluetooth-resume.service --no-pager -n 40
 
+probe 'Native Steam GPU compositor' python3 -I /usr/lib/steamos-nvidia/native-compositor.py status
+probe 'Native Steam GPU compositor log' journalctl --user -b -u steamos-nvidia-native-compositor.service --no-pager -n 40
+
 probe 'Root filesystem and slot source' findmnt -no SOURCE,FSTYPE,OPTIONS /
 probe 'Installed NVIDIA package' pacman -Q nvidia-utils
 probe 'NVIDIA module on disk' modinfo -F version nvidia

@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/alessandrorebosio/steam-nvtfp",
+  "commit": "ec0bc2c6665f3b34d5ffe8150102463219050130",
+  "changes": [
+    "Limit interception to the main WebHelper process",
+    "Restore the inherited preload before child exec",
+    "Expose cumulative GPU health counters"
+  ],
+  "files": {
+    "nvtfp-helper.c": "b2e94b9a30310e3e2356876117622a831b175c48219f8983b951257c06681951",
+    "nvtfp-proto.h": "3323c0dc4d306db16a315d28f8029df6f170778a6f0cc7d5aea756d20a355d7a",
+    "steamwebhelper-nv-tfp-vk.c": "c3981b5b286658cf173199b1dd24a0444f0c84f4079d631735a17fe102c36db6"
+  }
+}

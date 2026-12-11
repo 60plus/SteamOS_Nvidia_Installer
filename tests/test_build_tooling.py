@@ -266,7 +266,7 @@ class TwoHostsBuildingOneCommitRecordTheSameMetadata(unittest.TestCase):
     """
 
     ARTIFACT_BUILDERS = ["build-mangoapp.sh", "build-gamescope.sh",
-                         "build-remote-play.sh", "build-nvenc.sh"]
+                         "build-remote-play.sh", "build-nvenc.sh", "build-native-compositor.sh"]
 
     def test_every_hashed_listing_is_sorted(self):
         for name in self.ARTIFACT_BUILDERS:
@@ -297,7 +297,7 @@ class EveryBuilderInstallsWhatItCompilesAgainst(unittest.TestCase):
     """
 
     COMPILING_BUILDERS = ["build-mangoapp.sh", "build-gamescope.sh",
-                          "build-remote-play.sh", "build-nvenc.sh"]
+                          "build-remote-play.sh", "build-nvenc.sh", "build-native-compositor.sh"]
 
     @staticmethod
     def install_command(text):

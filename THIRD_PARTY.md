@@ -53,3 +53,15 @@ included in the artifact. The build adjusts only the i386 pkg-config search path
 for Arch/SteamOS and includes that cross-compilation file with the provenance.
 The 32-bit encoding driver and 64-bit helper remain separate from the receiver
 artifact. This upstream feature is experimental (draft pull request 427).
+
+The native Steam GPU compositor uses
+[steam-nvtfp](https://github.com/alessandrorebosio/steam-nvtfp) at
+`ec0bc2c6665f3b34d5ffe8150102463219050130`. Alessandro Rebosio developed the GPU
+path on the earlier shim by kjvkjvop-lang and the pixmap lifecycle correction
+by 60plus. The original license notice is retained in
+`third_party/steam-nvtfp/LICENSE` and installed as `steam-nvtfp-LICENSE`.
+The 60plus contribution and local integration changes use this project's MIT
+license. Local changes scope the preload to the main WebHelper process and add
+health counters; the GPU copy algorithm is unchanged. Source and binary hashes
+are recorded in `native-compositor-build.json`. This is a community workaround,
+not an official Valve implementation.

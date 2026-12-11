@@ -115,8 +115,8 @@ pc_write_complete() {
 pc_install_display_policy() {
   local root="$1" session="$1/usr/lib/steamos/gamescope-session" temp
   local hook='. /usr/lib/steamos-nvidia/display-session.sh'
-  if declare -F pc_install_bundled_notification_renderer >/dev/null; then
-    pc_install_bundled_notification_renderer "$root" || return 1
+  if declare -F pc_install_bundled_native_compositor >/dev/null; then
+    pc_install_bundled_native_compositor "$root" || return 1
   fi
   [[ -f "$session" ]] || { echo "Missing Gamescope session: $session" >&2; return 1; }
   # Retire the ineffective legacy environment override, preserving Valve's file.
@@ -133,56 +133,7 @@ pc_install_display_policy() {
 # Seed missing settings before Steam reads config.vdf. Never overwrite a choice.
 ExecStartPre=/usr/bin/python3 /usr/lib/steamos-nvidia/hdr-defaults.py
 HDR_SERVICE
-  if [[ -f "$root/usr/lib/steamos-nvidia/notification-renderer.py" ]]; then
-    # Both launchers, because Steam starts as steam-launcher.service in Game Mode and
-    # as an instance of app-steam@.service from the desktop, and the workaround has to
-    # be reapplied after every client verification in either one. The relationship is
-    # declared here rather than in the worker: the desktop instance name is chosen at
-    # launch, so no unit can name it. Wants pulls the worker in and Before orders it
-    # after the launcher. PropagatesStopTo is kept because it helps where it fires, but
-    # correctness no longer rests on it: the worker does not remain active, so every
-    # start of either launcher runs it again whatever systemd did with the stop. On
-    # 2026-10-09 a full session switch stopped both the launcher and the session targets
-    # with no job reaching the worker at all, and why the propagation produced nothing
-    # there is still unexplained.
-    #
-    # Two limits worth stating rather than discovering again. This covers a client
-    # update that is followed by a launcher or session start, which is the usual shape;
-    # it does NOT cover Steam replacing the asset inside a launcher that keeps running,
-    # because nothing starts then. And on an existing install the worker may already be
-    # active from before the change, so the first clean run needs a new user manager or
-    # one restart of the worker; a daemon-reload on its own does not prove it.
-    local launcher
-    for launcher in steam-launcher.service 'app-steam@.service'; do
-      mkdir -p "$root/usr/lib/systemd/user/$launcher.d"
-      cat > "$root/usr/lib/systemd/user/$launcher.d/25-nvidia-notifications.conf" <<'NOTIFICATION_SERVICE'
-[Unit]
-Wants=steamos-nvidia-notifications.service
-Before=steamos-nvidia-notifications.service
-PropagatesStopTo=steamos-nvidia-notifications.service
-NOTIFICATION_SERVICE
-    done
-    cat > "$root/usr/lib/systemd/user/steamos-nvidia-notifications.service" <<'NOTIFICATION_WORKER'
-[Unit]
-Description=Apply verified Steam notification and menu workarounds after client verification
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/python3 /usr/lib/steamos-nvidia/notification-renderer.py startup
-# The helper waits up to 900 seconds for a client update to finish. Leave another
-# minute for checking the full asset, saving its backup and reloading the browser.
-# SIGTERM still interrupts the wait immediately. If a session switch does not
-# propagate its stop, the waiting helper can serve the next session's browser;
-# the same exact-hash checks and one-reload limit apply there too.
-TimeoutStartSec=960
-# Deliberately not kept active after a successful run. Measured on hardware 2026-10-09:
-# a whole Game Mode session switch does not re-execute a worker that is already active,
-# so the workaround would lapse on the next Steam client update while the unit still
-# reported success. Running at every launch is not free, it waits a couple of seconds
-# and reads a 14 MB asset, but the run is idempotent and stops at "already patched".
-NOTIFICATION_WORKER
-  fi
-  pc_install_theme_bridge "$root" || return 1
+  pc_install_native_compositor "$root" || return 1
   [[ -f "$root/usr/lib/steamos-nvidia/safe-graphics.py" ]] || return 1
   mkdir -p "$root/usr/bin" "$root/usr/share/applications" "$root/usr/lib/systemd/user/gamescope-session.service.d"
   ln -sfn /usr/lib/steamos-nvidia/safe-graphics.py "$root/usr/bin/steamos-nvidia-safe-graphics"
@@ -360,33 +311,64 @@ BT_SERVICE
   ln -sfn "../$unit" "$root/usr/lib/systemd/user/default.target.wants/$unit"
 }
 
-pc_install_theme_bridge() {
-  local root="$1" base="$1/usr/lib/steamos-nvidia" file present=0
-  local unit=steamos-nvidia-theme-bridge.service
-  for file in embedded-theme-bridge.py embedded-theme-bridge.js css-loader-snapshot.py; do
-    [[ ! -f "$base/$file" ]] || present=$((present + 1))
+pc_install_native_compositor() {
+  local root="$1" base="$1/usr/lib/steamos-nvidia" file unit=steamos-nvidia-native-compositor.service
+  [[ -f "$base/native-compositor.py" ]] || return 0
+  for file in native-compositor.py legacy-ui-migration.py gpu-helper.sh gpu-launcher.sh \
+    native-compositor/steamwebhelper-nv-tfp-vk.so native-compositor/nvtfp-helper \
+    native-compositor/native-compositor-build.json native-compositor/steam-nvtfp-LICENSE; do
+    [[ -f "$base/$file" && ! -L "$base/$file" ]] || { echo "Incomplete native GPU compositor: $file" >&2; return 1; }
   done
-  # Older payloads do not carry the bridge. A partial delivery is an error.
-  [[ $present -ne 0 ]] || return 0
-  [[ $present -eq 3 ]] || { echo 'Incomplete embedded theme bridge.' >&2; return 1; }
-  mkdir -p "$root/usr/lib/systemd/user/default.target.wants" || return 1
-  cat > "$root/usr/lib/systemd/user/$unit" <<'THEME_BRIDGE'
+  python3 -I - "$base/native-compositor" <<'NATIVE_VERIFY'
+import hashlib,json,sys
+from pathlib import Path
+root=Path(sys.argv[1])
+manifest=json.loads((root/'native-compositor-build.json').read_text())
+assert manifest['commit']=='ec0bc2c6665f3b34d5ffe8150102463219050130'
+assert set(manifest['files'])=={'steamwebhelper-nv-tfp-vk.so','nvtfp-helper'}
+for name,expected in manifest['files'].items():
+    assert hashlib.sha256((root/name).read_bytes()).hexdigest()==expected,name
+NATIVE_VERIFY
+  [[ $? -eq 0 ]] || return 1
+  for file in steamwebhelper-nv-tfp-vk.so nvtfp-helper; do
+    chroot "$root" /usr/lib/ld-linux-x86-64.so.2 --list "/usr/lib/steamos-nvidia/native-compositor/$file" >/dev/null || return 1
+  done
+  mkdir -p "$root/usr/lib/systemd/user/default.target.wants" \
+    "$root/usr/lib/systemd/user/steam-launcher.service.d" || return 1
+  cat > "$root/usr/lib/systemd/user/$unit" <<'NATIVE_UNIT'
 [Unit]
-Description=Adapt CSS Loader themes to embedded Steam menus and notifications
+Description=Keep native Steam NVIDIA GPU compositing active after client updates
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 -I /usr/lib/steamos-nvidia/embedded-theme-bridge.py
+ExecStart=/usr/bin/python3 -I /usr/lib/steamos-nvidia/native-compositor.py watch
 Restart=on-failure
 RestartSec=5
-TimeoutStopSec=15
+TimeoutStopSec=5
 UMask=0077
 Environment=PYTHONUNBUFFERED=1
 
 [Install]
 WantedBy=default.target
-THEME_BRIDGE
+NATIVE_UNIT
   ln -sfn "../$unit" "$root/usr/lib/systemd/user/default.target.wants/$unit"
+  cat > "$root/usr/lib/systemd/user/steam-launcher.service.d/60-nvidia-native-compositor.conf" <<'NATIVE_LAUNCHER'
+[Unit]
+Wants=steamos-nvidia-native-compositor.service
+After=steamos-nvidia-native-compositor.service
+[Service]
+ExecStart=
+ExecStart=/usr/lib/steamos-nvidia/gpu-launcher.sh
+NATIVE_LAUNCHER
+  # Only these retired project files are removed; user themes are untouched.
+  rm -f "$root/usr/lib/systemd/user/steamos-nvidia-notifications.service" \
+    "$root/usr/lib/systemd/user/steamos-nvidia-theme-bridge.service" \
+    "$root/usr/lib/systemd/user/default.target.wants/steamos-nvidia-theme-bridge.service" \
+    "$root/usr/lib/systemd/user/steam-launcher.service.d/25-nvidia-notifications.conf" \
+    "$root/usr/lib/systemd/user/app-steam@.service.d/25-nvidia-notifications.conf"
+  for file in notification-renderer.py embedded-theme-bridge.py embedded-theme-bridge.js css-loader-snapshot.py; do
+    rm -f "$base/$file"
+  done
 }
 
 # Manifest covers shipped files, not preferences or version-dependent capture status.
@@ -403,13 +385,12 @@ pc_write_addon_manifest() {
     usr/lib/systemd/user/steamos-nvidia-bluetooth-resume.service \
     usr/share/applications/steamos-nvidia-safe-graphics.desktop \
     usr/share/applications/steamos-nvidia-normal-graphics.desktop) > "$root/usr/lib/steamos-nvidia/addons.sha256"
-  if [[ -f "$root/usr/lib/steamos-nvidia/notification-renderer.py" ]]; then
-    (cd "$root" && sha256sum usr/lib/steamos-nvidia/notification-renderer.py usr/lib/systemd/user/steam-launcher.service.d/25-nvidia-notifications.conf 'usr/lib/systemd/user/app-steam@.service.d/25-nvidia-notifications.conf' usr/lib/systemd/user/steamos-nvidia-notifications.service) >> "$root/usr/lib/steamos-nvidia/addons.sha256" || return 1
-  fi
-  if [[ -f "$root/usr/lib/steamos-nvidia/embedded-theme-bridge.py" ]]; then
-    (cd "$root" && sha256sum usr/lib/steamos-nvidia/embedded-theme-bridge.py \
-      usr/lib/steamos-nvidia/embedded-theme-bridge.js usr/lib/steamos-nvidia/css-loader-snapshot.py \
-      usr/lib/systemd/user/steamos-nvidia-theme-bridge.service) >> "$root/usr/lib/steamos-nvidia/addons.sha256" || return 1
+  if [[ -f "$root/usr/lib/steamos-nvidia/native-compositor.py" ]]; then
+    (cd "$root" && sha256sum usr/lib/steamos-nvidia/native-compositor.py \
+      usr/lib/steamos-nvidia/legacy-ui-migration.py usr/lib/steamos-nvidia/gpu-helper.sh \
+      usr/lib/steamos-nvidia/gpu-launcher.sh usr/lib/steamos-nvidia/native-compositor/* \
+      usr/lib/systemd/user/steamos-nvidia-native-compositor.service \
+      usr/lib/systemd/user/steam-launcher.service.d/60-nvidia-native-compositor.conf) >> "$root/usr/lib/steamos-nvidia/addons.sha256" || return 1
   fi
   if [[ -d "$root/usr/lib/steamos-nvidia/nvenc" ]]; then
     (cd "$root" && find usr/lib/steamos-nvidia/nvenc -type f -print0 | sort -z | xargs -0 sha256sum && sha256sum usr/lib32/dri/nvidia_drv_video.so usr/lib/systemd/user/steamos-nvidia-nvenc.service usr/lib/systemd/user/steam-launcher.service.d/45-nvidia-nvenc.conf 'usr/lib/systemd/user/app-steam@.service.d/45-nvidia-nvenc.conf') >> "$root/usr/lib/steamos-nvidia/addons.sha256" || return 1
@@ -455,9 +436,9 @@ pc_check_addons() {
   [[ $(readlink "$root/usr/lib/systemd/user/default.target.wants/$unit") == "../$unit" ]] || {
     echo 'Bluetooth audio resume activation link is missing or changed.' >&2; return 1;
   }
-  if [[ -f "$root/usr/lib/steamos-nvidia/embedded-theme-bridge.py" ]]; then
-    [[ $(readlink "$root/usr/lib/systemd/user/default.target.wants/steamos-nvidia-theme-bridge.service") == ../steamos-nvidia-theme-bridge.service ]] || {
-      echo 'Embedded theme bridge activation link is missing or changed.' >&2; return 1;
+  if [[ -f "$root/usr/lib/steamos-nvidia/native-compositor.py" ]]; then
+    [[ $(readlink "$root/usr/lib/systemd/user/default.target.wants/steamos-nvidia-native-compositor.service") == ../steamos-nvidia-native-compositor.service ]] || {
+      echo 'Native GPU compositor activation link is missing or changed.' >&2; return 1;
     }
   fi
 }

@@ -1,3 +1,4 @@
+.gitattributes text eol=lf
 *.sh text eol=lf
 scripts/* text eol=lf
 *.py text eol=lf
@@ -6,3 +7,6 @@ scripts/* text eol=lf
 VERSION text eol=lf
 *.md text eol=lf
 *.json text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+third_party/**/LICENSE text eol=lf

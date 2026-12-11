@@ -378,129 +378,39 @@ DisplayPort the same cable carried a correct picture once the image was allocate
 Do not confuse it with the corrupted menus above. That one was cleared by moving the mouse and by a
 few display settings, and 0.2.0 removes it outright. This one was cleared by restarting the session.
 
-### Black border around Game Mode notifications
+### Black backgrounds around Steam menus or notifications
 
-Steam notifications can have an opaque black background in Game Mode and in
-Big Picture launched from Desktop Mode. Notifications in the regular desktop
-Steam interface can look normal on the same system. This has been observed on
-both HDMI and DisplayPort, including with HDR off. The background disappears
-with the notification. Reproduction in desktop Big Picture without Gamescope
-means the symptom is not limited to the Gamescope session.
-
-Installer 0.1.2 includes a guarded workaround that selects Steam's embedded
-notification renderer. It has been checked in desktop Big Picture, Game Mode,
-over a running game and during Remote Play. Controller, download-complete and
-message notifications displayed correctly, including game icons and avatars.
-Restart, fresh installation with its first update, and the Beta to Preview to
-Stable sequence passed with the supported client builds.
-
-Installer 0.2.8 adds compatibility with the Steam UI asset checked on both
-Stable and Beta on November 13, 2026. It retains the older supported profiles.
-A later Steam client update can change that asset again; an `unsupported` result
-means the helper skipped an unreviewed version, not that the GPU driver was replaced.
-
-On an existing installation, use **SteamOS NVIDIA Installer Update** to install
-the current release, then restart. Inspect its state without sudo:
+Installer 0.3.2 uses GPU compositing for Steam's original Game Mode windows.
+It replaces the former embedded-renderer patches and theme bridge. After an
+upgrade, restart and check the new service as the normal Steam user:
 
 ```bash
-python3 /usr/lib/steamos-nvidia/notification-renderer.py status
+python3 -I /usr/lib/steamos-nvidia/native-compositor.py status
+journalctl --user -b -u steamos-nvidia-native-compositor.service -n 40 --no-pager
 ```
 
-The command prints one line:
+`phase: active` with increasing GPU copies means the compositor is in use.
+`waiting-for-game-mode` is normal on the desktop. Steam updates can delay the
+browser startup. `reloading-after-steam-verification` records repair of the
+startup integration. `needs-attention` includes a reason to attach to a report;
+the service does not silently select an older rendering workaround.
 
-- `embedded notifications and menus active on disk`: both workarounds are applied.
-- `embedded notifications active on disk; menus pending`: the older notification
-  patch is present on the client supported by the new menu fix. The next Steam
-  start upgrades it, or use `enable` and then restart Steam.
-- `embedded renderer active on disk`: the notification workaround is applied to
-  an earlier supported client profile; that profile has no menu change.
-- `original renderer on disk`: your Steam client is one of the reviewed versions, but the
-  workaround is not applied at this moment. It is applied a little after Steam's own browser
-  starts, so start Steam, give it a minute and check again, or use the `enable` command below.
-- `legacy size-changing patch on disk`: an older form of the workaround is still on disk. The
-  installed helper replaces it the next time Steam starts.
-- a line beginning `unsupported`: your Steam client asset is not one this project has reviewed,
-  so the helper left it alone on purpose.
+If the issue persists, report the Steam client build and channel, NVIDIA driver,
+whether it happens over a game, and the commands above collected in Game Mode.
+The former `notification-renderer.py` and theme-bridge commands do not apply to
+0.3.2. Use the normal desktop updater if you need to return to an earlier release.
 
-A second line reading `Automatic application disabled by user` appears if you ran `disable`
-earlier.
+### Themes do not style the side menus
 
-An unsupported result means the Steam client asset differs from the reviewed versions, which are
-named in [How it works](How-it-works.md#embedded-steam-notifications).
-The helper leaves it unchanged. A Steam client update can put you in this state and bring the black
-border back. Nothing on your system switches the workaround back on at that point: the new client
-asset has to be reviewed and carried by a later release. Do not manually replace code in an unknown
-client version. Report the Steam client build number you are on, and whether you use the stable or
-the beta client, following [Diagnostics](Diagnostics-and-test-results.md).
-If you see any other line, report it with the same details.
+The GPU compositor leaves Steam's original windows available to CSS Loader.
+No extra theme bridge is installed. Confirm that the plugin loader and CSS
+Loader are running and that the theme supports your current Steam client.
+Float 1.2.0 was tested on Stable 1794536281 and Beta 1796769581; older Float
+versions do not fully support the Beta's changed CSS classes.
 
-To disable the workaround and restore the verified original, run the following
-and restart Steam after closing your game:
-
-```bash
-python3 /usr/lib/steamos-nvidia/notification-renderer.py disable
-```
-
-Use `enable` instead of `disable` to apply it again. See
-[How it works](How-it-works.md#embedded-steam-notifications) for the checks and
-startup limitations. Safe Graphics has not removed this symptom.
-
-### Black strips around the Steam and Quick Access menus
-
-A full-height black rectangle can appear just before a side menu opens, with
-black strips remaining above and below it. The earlier notification workaround
-did not change the separate windows used by those menus.
-
-Installer 0.3.0 selects Steam's embedded side menus for the reviewed client asset
-from build `1794536281`. This removed the rectangle and strips on the test PC
-while keeping menu animations smooth, including over a game. Use the same
-`notification-renderer.py status` command above to check it. The existing
-`disable` and `enable` commands control both notifications and menus for this
-profile; restart Steam after changing them, with no game running.
-
-An older supported client keeps its notification fix without the new menu
-change. An unknown client is left unchanged. See
-[embedded Steam side menus](How-it-works.md#embedded-steam-side-menus) for the
-tested client and the checks that protect its original files.
-
-### Themes missing from embedded menus or notifications
-
-Installer 0.3.1 bridges CSS Loader's separate-window styles into the embedded
-Steam Menu, Quick Access Menu and notifications. Use CSS Loader 2.1.3 and a theme
-that supports your Steam client. Float 1.2.0 was checked with Stable 1794536281
-and Beta 1796769581; an older Float may only partially change the Beta's appearance.
-
-Check the helper as your normal Steam user:
-
-```bash
-systemctl --user status steamos-nvidia-theme-bridge.service
-cat ~/.local/state/steamos-nvidia/themes/status.json
-```
-
-`css-loader-not-ready` means the bridge is waiting for CSS Loader. Confirm that
-your plugin loader and CSS Loader are running. This helper does not fix a plugin
-loader's startup or Steam Beta compatibility. `waiting-for-reviewed-patched-steam`
-means the loaded UI files are outside the reviewed embedded profiles, or the
-renderer workaround has not been applied. `unsupported-stylesheet` identifies a
-theme feature that cannot currently be safely scoped. The base renderer remains
-independent of the theme bridge.
-
-To disable only the bridge, leaving the notification/menu renderer in place:
-
-```bash
-systemctl --user mask --now steamos-nvidia-theme-bridge.service
-```
-
-To restore it:
-
-```bash
-systemctl --user unmask steamos-nvidia-theme-bridge.service
-systemctl --user start steamos-nvidia-theme-bridge.service
-```
-
-The service writes only its state under the user account and its own temporary
-styles in Steam. It does not edit your theme or CSS Loader configuration. Disabling
-the theme in CSS Loader also removes the corresponding bridge styles.
+If normal Steam styling works but the theme does not, include its version and
+CSS Loader version in the report. The compositor does not alter theme files
+or repair plugin-loader startup.
 
 ### KDE reports that gamescope crashed when you leave Game Mode
 

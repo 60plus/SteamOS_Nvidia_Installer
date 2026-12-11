@@ -242,47 +242,6 @@ class Support(unittest.TestCase):
         self.assertEqual(session.read_text(), original)
         self.assertFalse(old.exists())
 
-    def test_the_notification_workaround_reaches_both_steam_launchers(self):
-        """Game Mode alone was not enough, measured on 2026-09-26.
-
-        Steam runs as `steam-launcher.service` in Game Mode and as an instance of
-        `app-steam@.service` from the desktop, and the workaround has to be applied
-        again after every client verification in either one. This project's own
-        Troubleshooting page names desktop Big Picture as a reproduction path, so the
-        desktop launcher has to pull the worker in too. The instance name is chosen at
-        launch, so the relationship is declared by each launcher and the worker names
-        no launcher at all.
-        """
-        self.display_fixture()
-        (self.path / "usr/lib/steamos-nvidia/notification-renderer.py").write_text("# fixture")
-        result = self.run_helper('pc_install_display_policy "$root"')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        units = self.path / "usr/lib/systemd/user"
-        drops = [units / "steam-launcher.service.d/25-nvidia-notifications.conf",
-                 units / "app-steam@.service.d/25-nvidia-notifications.conf"]
-        self.assertEqual(drops[0].read_bytes(), drops[1].read_bytes(),
-                         "both launchers must pull the worker in the same way")
-        for directive in ('Wants=steamos-nvidia-notifications.service',
-                          'Before=steamos-nvidia-notifications.service',
-                          'PropagatesStopTo=steamos-nvidia-notifications.service'):
-            self.assertIn(directive, drops[0].read_text())
-        worker = (units / "steamos-nvidia-notifications.service").read_text()
-        self.assertNotIn("steam-launcher.service", worker,
-                         "the worker must name no launcher: the desktop instance has no fixed name")
-        self.assertNotIn("RemainAfterExit", worker,
-                         "a worker that stays active is never re-executed on a session switch, "
-                         "so the workaround lapses on the next Steam client update while the "
-                         "unit still reports success. Measured on hardware 2026-10-09")
-        self.assertIn("Type=oneshot", worker)
-        import importlib.util
-        spec = importlib.util.spec_from_file_location(
-            'notification_deadline', ROOT / 'scripts/notification-renderer.py')
-        notification = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(notification)
-        config = configparser.ConfigParser()
-        config.read_string(worker)
-        self.assertGreaterEqual(int(config['Service']['TimeoutStartSec']),
-                                notification.STARTUP_WAIT_SECONDS + 60)
 
     def test_missing_hdr_initializer_rejects_installation(self):
         self.display_fixture()
@@ -635,15 +594,25 @@ class AddonIntegrity(unittest.TestCase):
             helper.unlink()
             self.assertNotEqual(shell('source lib/pc-support.sh; pc_check_addons "$1"', tmp).returncode, 0)
 
-    def test_both_notification_drop_ins_are_covered_by_the_addon_manifest(self):
+    def test_native_compositor_and_launcher_are_covered_by_the_addon_manifest(self):
         """A drop-in the manifest does not list is a file nothing would miss."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             dest = root / 'usr/lib/steamos-nvidia'
             dest.mkdir(parents=True)
             for name in ['hdr-defaults.py', 'safe-graphics.py', 'bluetooth-resume.py',
-                         'install-target.py', 'notification-renderer.py']:
+                         'install-target.py', 'native-compositor.py', 'legacy-ui-migration.py',
+                         'gpu-helper.sh', 'gpu-launcher.sh']:
                 shutil.copyfile(ROOT / 'scripts' / name, dest / name)
+            artifact = dest / 'native-compositor'
+            artifact.mkdir()
+            payload = {'steamwebhelper-nv-tfp-vk.so': b'shim fixture', 'nvtfp-helper': b'helper fixture'}
+            for name, data in payload.items():
+                (artifact / name).write_bytes(data)
+            (artifact / 'native-compositor-build.json').write_text(json.dumps({
+                'commit': 'ec0bc2c6665f3b34d5ffe8150102463219050130',
+                'files': {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}}))
+            (artifact / 'steam-nvtfp-LICENSE').write_text('license fixture')
             (root / 'usr/lib/steamos').mkdir()
             (root / 'usr/lib/steamos/gamescope-session').write_text('# stock session\n')
             (root / 'usr/bin').mkdir()
@@ -653,10 +622,11 @@ class AddonIntegrity(unittest.TestCase):
             result = shell(code, tmp)
             self.assertEqual(result.returncode, 0, result.stderr)
             manifest = (dest / 'addons.sha256').read_text()
-            desktop = 'usr/lib/systemd/user/app-steam@.service.d/25-nvidia-notifications.conf'
-            self.assertIn('usr/lib/systemd/user/steam-launcher.service.d/25-nvidia-notifications.conf', manifest)
-            self.assertIn(desktop, manifest)
-            (root / desktop).unlink()
+            launcher = 'usr/lib/systemd/user/steam-launcher.service.d/60-nvidia-native-compositor.conf'
+            self.assertIn(launcher, manifest)
+            self.assertIn('usr/lib/steamos-nvidia/native-compositor/nvtfp-helper', manifest)
+            self.assertIn('usr/lib/systemd/user/steamos-nvidia-native-compositor.service', manifest)
+            (root / launcher).unlink()
             self.assertNotEqual(shell('source lib/pc-support.sh; pc_check_addons "$1"', tmp).returncode, 0,
                                 'removing a listed drop-in has to be noticed')
 

@@ -547,7 +547,7 @@ the recovery release it found and warns when it is outside the validated list in
 belong to another SteamOS line, because artifacts compiled there would target
 libraries the produced image does not ship.
 
-The four existing component builders run in order. Once all succeed, the wrapper
+The five component builders run in order. Once all succeed, the wrapper
 stops background processes rooted in that build environment, unmounts it and
 discards its compilation layer, then invokes the
 normal installer with every artifact and updater source. A failure prevents later
@@ -555,173 +555,59 @@ stages from running. The output checksum is only generated after the installer
 returns successfully. See [Complete build](Build-the-USB-image.md#complete-build)
 for defaults, space requirements and the current validation scope.
 
-## Embedded Steam notifications
+## Native Steam GPU compositing
 
-Installer 0.1.2 includes `notification-renderer.py`. For the reviewed Steam client
-assets (Stable build 1788652215 and Beta build 1789781627), the helper
-selects the client's existing embedded toast renderer instead of the separate
-notification BrowserView. It does not filter pixels or disable notifications.
+Installer 0.3.2 uses Steam's original notification, Main Menu and Quick Access
+windows. A scoped GLX shim and an EGL helper copy the window pixmaps on the GPU.
+The implementation is based on the community
+[steam-nvtfp project](https://github.com/alessandrorebosio/steam-nvtfp), pinned to
+`ec0bc2c6665f3b34d5ffe8150102463219050130`. This is not an official Valve fix.
 
-Installer 0.2.5 also supports Stable client build 1791918634 from the October 13,
-2026 Steam update. That client moved the notification selector from
-`chunk~2dcc5aaf7.js` into `sp.js`. Both older client profiles remain supported;
-updating the installer does not require updating or downgrading Steam. The helper
-chooses the asset used by the client and applies only its reviewed replacement.
-When `sp.js` contains the Gamepad UI, an unrecognized version is skipped even if
-a recognized old chunk remains on disk. This prevents patching an obsolete file
-after a client update. Each supported asset retains its own verified backup.
+Only the main Steam WebHelper process loads the shim. It restores the prior
+preload environment before spawning children, and the hooks also check the
+original process identity. The GPU helper runs separately. CPU image readback
+is disabled in the shipped configuration.
 
-The new profile passed apply, repeated apply and exact restore on a copy of the
-full client asset, and a controller notification was confirmed without the black
-border on SteamOS 3.8.28. Regression tests cover both older profiles, an already
-patched older client, transition between old and new layouts, and refusal of an
-unknown new client. These tests do not establish support for future Steam builds.
+### Startup and Steam updates
 
-Installer 0.2.6 also recognizes the reviewed JavaScript asset from Steam Stable
-build `1792618285`. The same full-hash checks, verified backup and refusal of
-unknown clients apply.
+The Game Mode launcher enables GPU compositing and disables Steam's XComposite
+workaround. A user service verifies the shipped binaries and maintains the
+known WebHelper startup wrapper. Steam verification can replace that wrapper;
+the service restores it and reloads WebHelper if the new browser missed the
+preload. Reload attempts are bounded, and a healthy GPU session resets the
+allowance for the next update. An unknown future wrapper is not overwritten.
 
-Installer 0.2.8 adds the reviewed `sp.js` asset with SHA-256
-`4b818cd371388e06c66fe8c0bb592b7dfd4a6fb55eb56844d1b360b64aec3046`.
-It was inspected in Beta client build `1794536281` and matched byte-for-byte on
-the Stable client checked on November 13, 2026. The selector variables changed,
-so this asset has a separate exact-hash profile. Earlier profiles remain supported.
-Switching between supported client builds selects the corresponding profile;
-future unknown assets still require review. OS channel selection does not bypass
-these checks.
+This removes the dependency on Steam's JavaScript bundle hashes and CSS class
+names. It does not guarantee compatibility with every future change to Steam,
+NVIDIA or the window-system interfaces. The ordinary Desktop Mode launcher is
+left alone; this integration activates the GPU path through Game Mode.
 
-Notifications and Quick Access Menu, including over a game, were confirmed on
-the NVIDIA PC running SteamOS 3.9.6. Controller notifications were also compared
-with the same type on an ASUS ROG Ally running SteamOS 3.9.5 Stable and looked
-the same. Both rendering paths use Steam's own notification component; the
-workaround changes its container, not its content or styling. Gamescope was
-unchanged in 0.2.8.
+The service records cumulative GPU copies, CPU copies and GPU-copy failures in
+`~/.local/state/steamos-nvidia/native-compositor/status.json`. These counters
+are diagnostics, not an FPS or CPU-utilization benchmark. Problems are reported
+there and in the service log; they do not switch to the retired embedded renderer.
 
-### Embedded Steam side menus
+### Migration and themes
 
-Installer 0.3.0 extends the helper for the same reviewed `sp.js` asset from
-client build `1794536281`. It selects Steam's existing embedded Main Menu and
-Quick Access Menu. On the tested NVIDIA PC, the separate menu windows produced
-a black rectangle before the menu animation and black strips above and below
-the menu. Rendering the menus inside the main Steam page removes those regions.
-The notification workaround stays in place.
+Upgrade removes the old notification/menu worker and theme bridge. At Steam
+startup, a small migration helper reverses only exact known edits from earlier
+releases. It verifies the reconstructed full asset against the original hash
+and leaves unknown or independently modified assets unchanged. This helper
+cannot apply the old embedded renderer.
 
-The menu change is confined to the non-VR branch. It preserves the preceding
-capability hook and leaves global underlay reporting unchanged. No GLX interposer
-or extra GPU-to-CPU image-copy path is introduced. Gamescope is the same 3.17.1
-build carried by 0.2.9.
+CSS Loader targets the original Steam windows again. Theme files, options and
+plugin configuration are not rewritten, and no CDP theme bridge is needed.
+Themes must still support the selected Steam client's CSS classes. Float 1.2.0
+was checked on Stable 1794536281 and Beta 1796769581; that does not establish
+compatibility with every theme.
 
-I checked both menus with a controller on the home screen and over a running
-game on the RTX 5060 PC, with SteamOS 3.9.8 Stable and NVIDIA 620.73.04. I confirmed
-smooth animations, removal of the rectangle and strips, and working SPlug
-interaction. Switching back to the previous behavior and then reapplying
-the fix confirmed the difference. These menu tests do not establish support for
-other client assets or all plugin, voice and keyboard interactions.
+The normal repatch process preserves the compositor payload and recreates its
+units in the updated system slot. Signed desktop packages carry it in the
+existing support-script member, retaining the archive contract used by older
+updaters. Image builds compile the same source as a separate component.
 
-The helper accepts the verified original, the notification-only patch from
-0.2.8/0.2.9, or the complete notification-and-menu patch. It upgrades the older
-patch without replacing its original backup, and `disable` restores both
-selectors together. Earlier reviewed client profiles retain their notification
-fix; they do not receive an unreviewed menu change. Unknown or partially modified
-assets are left untouched.
-
-### Themes in embedded menus
-
-Installer 0.3.1 adds a temporary UI and theme compatibility layer. CSS Loader
-normally sends some theme sheets to separate MainMenu, QuickAccess and
-notification windows. The embedded renderer puts those surfaces inside Steam's
-main page, so those window-specific sheets would otherwise miss them.
-
-The helper reads the installed, reviewed CSS Loader 2.1.3 compiler in an isolated
-process, with saving, browser hooks and network access disabled. It preserves
-theme selection, options, class translation, dependencies and cascade order.
-Only sheets addressed to the missing windows are applied to the matching embedded
-surfaces through CSS scopes. Sheets already targeting the main page are not
-duplicated. Theme files and CSS Loader itself are not changed.
-
-The service runs as the Steam user, waits for CSS Loader's main-page styles and
-reconnects after Steam reloads. It notices theme/configuration changes and removes
-its own styles when a theme is disabled, when the client is unrecognized, or if the
-helper disconnects. It does not start or repair a plugin loader. Python's standard
-library provides its loopback connection, so no extra Python package is required.
-
-Stable client **1794536281** and Beta **1796769581** were reviewed and tested with
-Float **1.2.0** on SteamOS 3.9.8. Beta uses a different module entry and UI asset;
-the renderer identifies the current entry before selecting an asset, including
-when files from the previous channel remain on disk. It retains the same verified
-backup and restore behavior.
-
-Other themes must still support that Steam client's CSS classes. Older Float
-versions do not fully support the reviewed Beta. Unsupported window-only font,
-animation or import rules cause the extra bridge styles to be removed, with a
-reason in the local status file; they are not silently applied to the whole page.
-An unknown CSS Loader compiler is also refused until reviewed. Compatibility with
-every theme is not implied by the Float test.
-
-This layer is intended to be retired when Valve fixes the underlying rendering
-issue or a better transparent rendering method becomes available. It does not
-change Gamescope, the NVIDIA driver or the theme's choice of background opacity.
-
-### Startup and recovery
-
-A user service starts with either Steam launcher, in Game Mode and from the desktop
-alike, and waits up to 900 seconds for the main Steam browser process. Client updates
-can delay that process beyond the previous two-minute limit; one measured startup
-took 218 seconds. The service allows another minute for the file operation and can
-still be stopped immediately while waiting. The workaround
-is checked again whenever either launcher service starts. An internal Steam client
-restart within the same launcher session may not rerun the service. It accepts
-only a complete SHA-256 hash from its list of reviewed JavaScript assets, verifies
-the replacements assigned to that profile, saves the original under
-`~/.local/state/steamos-nvidia/notifications/`, then replaces the asset atomically.
-The replacement preserves the original byte length to avoid triggering Steam's
-routine file-size repair. Full integrity verification can still restore the asset;
-no Steam verification mechanism is disabled. No Steam JavaScript asset is
-distributed with the installer. An unrecognized
-asset is left unchanged, and failure does not block Steam startup. Restoring a
-backup also requires the current file to match a supported patch state; a newer Steam
-asset is never replaced with an older backup.
-
-Steam verifies its client assets during startup and can restore the original UI
-before opening its browser. Applying the patch before Steam starts is therefore
-insufficient. The service waits for that browser, applies the verified patch and
-reloads only that browser once when the file was changed. Steam respawns it. The
-service then exits; it does not continuously watch files or restart the UI during
-a session. A brief UI reload can occur at startup.
-
-An unknown client asset is skipped without a reload. A new client version needs
-a reviewed hash and visual testing. A client update later in the same session may
-restore the original; the next Steam start checks again. Before 0.2.4 the service
-stayed marked as done after its first run and relied on systemd to reset it when
-Steam stopped. A plain restart of Steam did reset it, but a full switch into Game
-Mode did not, so a client update followed by that switch could leave the original
-asset in place while the service still reported success. From 0.2.4 the service
-does not stay active once it finishes, so every start of either Steam service runs
-the check again. Since 0.1.8 the startup
-hook is attached to both Steam services, `steam-launcher.service` in Game Mode and
-instances of `app-steam@.service` from the desktop, so starting Steam from the
-desktop runs the same check. The client asset is shared, so Game Mode and desktop
-Big Picture show the same result. From 0.1.2 to 0.1.7 the hook reached the Game
-Mode launcher only, so a client verification during a desktop session left the
-original asset in place until Steam was next started in Game Mode. The current
-workaround has been tested after restart, from
-Beta to Preview and back to Stable. Those tests used the supported client builds;
-they do not establish compatibility with future client releases. Fresh installation and its first system update have also been verified.
-
-The project helper and startup hook are restored in the inactive system slot by
-the existing repatch process. The client asset and backup live in the user's home
-directory, outside the A/B root filesystems. Use `status`, `disable` or `enable`
-with the helper to inspect or change this workaround, then restart Steam when
-no game is running.
-
-Signed update packages embed the helper in `pc-support.sh`, which is already part
-of the archive format accepted by updaters 0.1.0 and 0.1.1. During preparation,
-that signed script installs the helper into the inactive slot and verifies its
-checksum before enabling the startup hook. The package retains the existing file
-allowlist and signing key. Image builds install the same helper directly.
-
-The Stable and Beta client assets have separate exact replacements and backups.
-Controller, download-complete, message and Remote Play notifications were
-verified without black borders, including notifications over a running game and
-during streaming. Game icons, avatars and message previews were preserved. This is a client
-compatibility list, not a guarantee for future SteamOS or Steam client releases.
+I checked both menus, controller notifications, Float and SPlug on the home
+screen and over a game on the RTX 5060 PC. Both tested client channels were
+smooth and transparent. A full reboot and the Beta-to-Stable transition also
+confirmed automatic recovery after Steam replaced its startup wrapper.
+Gamescope remains the same 3.17.1 build.

@@ -85,7 +85,7 @@ before you update.
 
 ## Updating from an older installer
 
-For the current 0.3.1 release, installed tools 0.2.2 or newer can update directly
+For the current 0.3.2 release, installed tools 0.2.2 or newer can update directly
 through the update window, subject to the SteamOS checks below. Tools from 0.1.9 to
 0.2.1 still check the previous repository, whose latest release is 0.2.2: install
 0.2.2 first, which moves the update channel here, and the current release is offered after that.
@@ -94,12 +94,13 @@ extra steps; the sequence below avoids skipped files. Future changes to the
 package format or file list may need a different sequence, described in that
 release's instructions.
 
-In particular, **0.2.8, 0.2.9 and 0.3.0 can update directly to 0.3.1**. No
-intermediate release is needed. The package retains the existing 21-file archive
-contract and carries the new theme helpers inside the signed support script,
-which the existing updater already installs and runs. The published updater code
-from all three versions was checked against the signature, complete payload and
-installation hooks. This package check is separate from installing and rebooting
+In particular, **0.2.8, 0.2.9, 0.3.0 and 0.3.1 can update directly to 0.3.2**.
+No intermediate release is needed. The package retains the existing 21-file
+archive contract and embeds the GPU compositor in the signed support script.
+The existing updater installs the payload and recreates its services through
+the same installation hooks. The previous UI edits are migrated back to their
+verified originals when Steam starts, and the retired renderer/theme services
+are removed. This package validation is separate from installing and rebooting
 a particular PC.
 
 The configured update source and verification key are preserved. A custom test

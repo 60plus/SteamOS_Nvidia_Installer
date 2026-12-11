@@ -111,7 +111,7 @@ if [[ -n $tested_recovery && " $tested_recovery " != *" $build_root_baseline "* 
   printf 'Warning: this recovery image is SteamOS %s. Validated for this project: %s.\n' "$build_root_baseline" "$tested_recovery" >&2
   printf 'The build continues. Report the result so the validated list can be updated.\n' >&2
 fi
-for component in mangoapp gamescope remote-play nvenc; do
+for component in mangoapp gamescope remote-play nvenc native-compositor; do
   printf '\nBuilding %s. Compilation can remain quiet for several minutes.\n' "$component"
   bash "$repo/tools/build-$component.sh" "$root" "$work/artifacts/$component"
 done
@@ -125,6 +125,7 @@ bash "$repo/steamos-nvidia-installer.sh" \
   --gamescope-dir "$work/artifacts/gamescope" \
   --remote-play-dir "$work/artifacts/remote-play" \
   --nvenc-dir "$work/artifacts/nvenc" \
+  --native-compositor-dir "$work/artifacts/native-compositor" \
   --installer-update-source "$source" "$image"
 [[ -s $output ]] || die 'Builder returned without an output image.'
 (cd -- "$(dirname "$output")" && sha256sum -- "$(basename "$output")") > "$output.sha256"

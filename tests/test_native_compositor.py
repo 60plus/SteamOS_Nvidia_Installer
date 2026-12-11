@@ -1,0 +1,83 @@
+import importlib.util
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('native', Path(__file__).parents[1] / 'scripts/native-compositor.py')
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+
+class ManagerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.patches = []
+        for key, value in {'BASE': self.base, 'STATE': self.base / 'state', 'WRAPPER': self.base / 'steamwebhelper.sh',
+                           'STEAM': self.base / 'Steam', 'ARTIFACT': self.base / 'artifact'}.items():
+            p = patch.object(m, key, value); p.start(); self.patches.append(p)
+        m.STATE.mkdir(); (m.STATE / 'health').mkdir(mode=0o700)
+        m.WRAPPER.write_bytes(m.ORIGINAL_WRAPPER)
+        (self.base/'integration-version.json').write_text('{"version":"0.3.2"}')
+    def tearDown(self):
+        for p in reversed(self.patches): p.stop()
+        self.tmp.cleanup()
+    def test_first_start_installs_same_length_wrapper(self):
+        self.assertTrue(m.ensure_wrapper())
+        self.assertEqual(m.WRAPPER.stat().st_size, len(m.ORIGINAL_WRAPPER))
+        self.assertFalse(m.ensure_wrapper())
+    def test_updater_replaces_wrapper_and_next_pass_recovers_it(self):
+        m.ensure_wrapper(); m.WRAPPER.write_bytes(m.ORIGINAL_WRAPPER)
+        self.assertTrue(m.ensure_wrapper())
+        self.assertEqual(m.classify_wrapper(m.WRAPPER.read_bytes()), 'managed')
+    def test_unknown_future_wrapper_is_not_overwritten(self):
+        changed = m.ORIGINAL_WRAPPER + b'# future vendor change\n'
+        m.WRAPPER.write_bytes(changed)
+        with self.assertRaises(ValueError): m.ensure_wrapper()
+        self.assertEqual(m.WRAPPER.read_bytes(), changed)
+    def test_symlink_wrapper_is_rejected_without_touching_target(self):
+        target = self.base / 'target'; target.write_bytes(m.ORIGINAL_WRAPPER)
+        m.WRAPPER.unlink(); m.WRAPPER.symlink_to(target)
+        with self.assertRaises(OSError): m.ensure_wrapper()
+        self.assertEqual(target.read_bytes(), m.ORIGINAL_WRAPPER)
+    def test_mismatched_health_pid_is_ignored(self):
+        (m.STATE / 'health/12.json').write_text(json.dumps({'pid':13,'gpu':1,'cpu':0,'gpu_fail':0,'updated':1}))
+        self.assertIsNone(m.health_for(12))
+    def test_negative_health_counter_is_ignored(self):
+        (m.STATE / 'health/12.json').write_text(json.dumps({'pid':12,'gpu':1,'cpu':-1,'gpu_fail':0,'updated':1}))
+        self.assertIsNone(m.health_for(12))
+    def test_valid_health_counters_are_accepted(self):
+        d={'pid':12,'gpu':33,'cpu':0,'gpu_fail':0,'updated':1}
+        (m.STATE / 'health/12.json').write_text(json.dumps(d))
+        self.assertEqual(m.health_for(12),d)
+    def test_pid_reuse_does_not_reload_new_browser(self):
+        expected={'pid':12,'start':'10','type':'main'}
+        with patch.object(m,'process_snapshot',return_value=[{'pid':12,'start':'11','type':'main'}]), patch.object(m.os,'pidfd_open') as opened:
+            self.assertFalse(m.browser_reload(expected)); opened.assert_not_called()
+    def test_failed_injection_does_not_loop_browser_restarts(self):
+        (m.STATE/'enabled').write_text('1')
+        clock=[0.0];pid=[100];reasons=[];reloads=[]
+        def procs():return [{'pid':pid[0],'start':str(pid[0]),'parent':'50','type':'main','managed_session':True,'shim':False}]
+        def reload(p):reloads.append(p['pid']);pid[0]+=1;return True
+        with patch.object(m,'verify_payload'),patch.object(m,'process_snapshot',side_effect=procs),patch.object(m,'browser_reload',side_effect=reload),patch.object(m,'report_problem',side_effect=reasons.append),patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),patch.object(m.time,'sleep',side_effect=lambda s:clock.__setitem__(0,clock[0]+s)):
+            m.watch()
+        self.assertEqual(len(reloads),2)
+        self.assertEqual(reasons,['browser-reload-limit'])
+    def test_separate_successful_updates_reset_reload_budget(self):
+        (m.STATE/'enabled').write_text('1')
+        clock=[0.0];pid=[100];hooked=[False];repaired=[];healthy=[0];reasons=[]
+        def procs():return [{'pid':pid[0],'start':str(pid[0]),'parent':'50','type':'main','managed_session':True,'shim':hooked[0]}]
+        def reload(p):repaired.append(p['pid']);pid[0]+=1;hooked[0]=True;return True
+        def health(p):
+            healthy[0]+=1
+            if healthy[0]>=3:(self.base/'integration-version.json').write_text('{"version":"0.3.1"}')
+            else:
+                pid[0]+=1;hooked[0]=False;m.WRAPPER.write_bytes(m.ORIGINAL_WRAPPER)
+            return {'pid':p,'gpu':5,'cpu':0,'gpu_fail':0,'updated':1}
+        with patch.object(m,'verify_payload'),patch.object(m,'process_snapshot',side_effect=procs),patch.object(m,'browser_reload',side_effect=reload),patch.object(m,'health_for',side_effect=health),patch.object(m,'report_problem',side_effect=reasons.append),patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),patch.object(m.time,'sleep',side_effect=lambda s:clock.__setitem__(0,clock[0]+s)):
+            m.watch()
+        self.assertEqual(len(repaired),3)
+        self.assertEqual(reasons,[])
+
+if __name__=='__main__':unittest.main(verbosity=2)

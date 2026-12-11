@@ -33,13 +33,14 @@ with a controller or switch to Desktop Mode when you need a full Linux desktop.
 - **Installer tools stay current:** configured images include a desktop updater for signed project fixes.
 - **Built on your machine:** the original recovery image is kept intact. Choose a driver version and produce your own USB image.
 
-Installer 0.3.1 adds CSS Loader theme support to the embedded Steam menus and
-notifications, with reviewed profiles for Steam client Stable and Beta. This is
-a temporary UI compatibility layer while the underlying transparency issue
-remains. Float 1.2.0 was tested without modifying the theme. Gamescope stays at
-3.17.1, and installations on 0.2.8, 0.2.9 or 0.3.0 can update directly through the
-desktop updater. See the [release notes](https://github.com/60plus/SteamOS_Nvidia_Installer/releases/tag/v0.3.1)
-and [themes in embedded menus](https://github.com/60plus/SteamOS_Nvidia_Installer/wiki/How-it-works#themes-in-embedded-menus).
+Installer 0.3.2 uses GPU compositing for Steam's original menu and notification
+windows. It retires the embedded-renderer patches and their theme compatibility
+layer. Float and other compatible themes can target the original Steam windows,
+without modifying their files. The integration repairs its startup wrapper after
+Steam verification; it no longer patches changing JavaScript UI bundles.
+Gamescope remains at 3.17.1. See the
+[release notes](https://github.com/60plus/SteamOS_Nvidia_Installer/releases/tag/v0.3.2)
+and [native Steam GPU compositing](https://github.com/60plus/SteamOS_Nvidia_Installer/wiki/How-it-works#native-steam-gpu-compositing).
 
 ## The aim is to return to plain SteamOS
 

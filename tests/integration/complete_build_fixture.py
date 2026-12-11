@@ -11,7 +11,7 @@ fake=base/'bin';fake.mkdir()
 def script(p,s):p.write_text('#!/bin/bash\nset -euo pipefail\n'+s);p.chmod(0o755)
 script(fake/'df',"printf 'Filesystem 1M-blocks Used Available Use%% Mounted on\\nfixture 200000 0 200000 0%% /\\n'\n")
 script(fake/'chroot','exit 0\n')
-for name in ['mangoapp','gamescope','remote-play','nvenc']:
+for name in ['mangoapp','gamescope','remote-play','nvenc','native-compositor']:
  script(repo/'tools'/('build-'+name+'.sh'),f'''mountpoint -q "$1/proc"
 [[ -f "$1/etc/os-release" ]]
 echo built > "$1/compile-marker"

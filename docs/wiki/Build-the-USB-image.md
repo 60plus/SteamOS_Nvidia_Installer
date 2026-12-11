@@ -409,6 +409,7 @@ sudo bash tools/build-mangoapp.sh "$build_root" "$artifacts/mangoapp"
 sudo bash tools/build-gamescope.sh "$build_root" "$artifacts/gamescope"
 sudo bash tools/build-remote-play.sh "$build_root" "$artifacts/remote-play"
 sudo bash tools/build-nvenc.sh "$build_root" "$artifacts/nvenc"
+sudo bash tools/build-native-compositor.sh "$build_root" "$artifacts/native-compositor"
 
 sudo ./steamos-nvidia-installer.sh \
   --driver 610.57.04-1 --trim-cuda \
@@ -416,6 +417,7 @@ sudo ./steamos-nvidia-installer.sh \
   --gamescope-dir "$artifacts/gamescope" \
   --remote-play-dir "$artifacts/remote-play" \
   --nvenc-dir "$artifacts/nvenc" \
+  --native-compositor-dir "$artifacts/native-compositor" \
   --installer-update-source config/github-stable.json \
   /absolute/path/to/recovery.img
 ```
@@ -446,3 +448,17 @@ CUDA runtime, or assume every streaming implementation works without it.
 Use `--keep-cuda` with the complete builder, or omit `--trim-cuda` with the base
 builder, when retaining compute libraries. Validate both Remote Play directions
 after installation and OS updates.
+
+## Building the native Steam GPU compositor
+
+The complete build includes this component automatically. A manual low-level
+installer build requires its artifact through `--native-compositor-dir`:
+
+```bash
+sudo bash tools/build-native-compositor.sh /path/to/disposable-steamos-root /path/to/native-compositor-artifact
+```
+
+The builder compiles the pinned source in `third_party/steam-nvtfp`, records the
+source and binary hashes, and includes the upstream license. Add
+`--native-compositor-dir /path/to/native-compositor-artifact` to the low-level
+image build or signed release-packer command. No Steam executable is bundled.

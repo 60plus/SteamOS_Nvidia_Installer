@@ -101,6 +101,7 @@ WORKDIR=""
 INSTALLER_UPDATE_SOURCE=""
 MANGOAPP_DIR=""
 GAMESCOPE_DIR=""
+NATIVE_COMPOSITOR_DIR=""
 REMOTE_PLAY_DIR=""
 NVENC_DIR=""
 IMG=""
@@ -126,6 +127,7 @@ while [[ $# -gt 0 ]]; do
     --preflight)       PREFLIGHT=1 ;;
     --nvenc-dir) NVENC_DIR="${2:?--nvenc-dir needs an artifact directory}"; shift ;;
     --remote-play-dir) REMOTE_PLAY_DIR="${2:?--remote-play-dir needs an artifact directory}"; shift ;;
+    --native-compositor-dir) NATIVE_COMPOSITOR_DIR="${2:?--native-compositor-dir needs an artifact directory}"; shift ;;
     --gamescope-dir) GAMESCOPE_DIR="${2:?--gamescope-dir needs an artifact directory}"; shift ;;
     --mangoapp-dir) MANGOAPP_DIR="${2:?--mangoapp-dir needs an artifact directory}"; shift ;;
     --installer-update-source) INSTALLER_UPDATE_SOURCE="${2:?--installer-update-source needs a JSON source file}"; shift ;;
@@ -138,6 +140,7 @@ while [[ $# -gt 0 ]]; do
       printf '\n  --remote-play-dir DIR  Include experimental SDR Remote Play receiver.\n'
       printf '\n  --gamescope-dir DIR  Include experimental stable capture correction.\n'
       printf '\n  --mangoapp-dir DIR  Include the corrected MangoApp artifact.\n'
+      printf '\n  --native-compositor-dir DIR  Include the native NVIDIA Steam compositor artifact.\n'
       printf '\n  --installer-update-source FILE  Configure signed installer release updates.\n'
       printf '\n  --xpadneo          Include optional xpadneo and rebuild it on OS updates.\n'
       printf '  --no-xpadneo       Build without xpadneo (default).\n'
@@ -159,7 +162,7 @@ INSTALLER_VERSION="$(cat "$SCRIPT_DIR/VERSION")"
 [[ "$INSTALLER_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] \
   || die "Invalid installer VERSION"
 log "Installer version: $INSTALLER_VERSION"
-[[ -f "$SCRIPT_DIR/scripts/notification-renderer.py" && -f "$SCRIPT_DIR/scripts/embedded-theme-bridge.py" && -f "$SCRIPT_DIR/scripts/embedded-theme-bridge.js" && -f "$SCRIPT_DIR/scripts/css-loader-snapshot.py" && -f "$SCRIPT_DIR/lib/pc-support.sh" && -f "$SCRIPT_DIR/scripts/steamos-nvidia-diagnostics" && -f "$SCRIPT_DIR/scripts/hdr-defaults.py" && -f "$SCRIPT_DIR/scripts/safe-graphics.py" && -f "$SCRIPT_DIR/scripts/bluetooth-resume.py" && -f "$SCRIPT_DIR/scripts/install-target.py" && -f "$SCRIPT_DIR/scripts/patch-repair.py" ]] \
+[[ -f "$SCRIPT_DIR/scripts/native-compositor.py" && -f "$SCRIPT_DIR/scripts/legacy-ui-migration.py" && -f "$SCRIPT_DIR/scripts/gpu-helper.sh" && -f "$SCRIPT_DIR/scripts/gpu-launcher.sh" && -f "$SCRIPT_DIR/lib/pc-support.sh" && -f "$SCRIPT_DIR/scripts/steamos-nvidia-diagnostics" && -f "$SCRIPT_DIR/scripts/hdr-defaults.py" && -f "$SCRIPT_DIR/scripts/safe-graphics.py" && -f "$SCRIPT_DIR/scripts/bluetooth-resume.py" && -f "$SCRIPT_DIR/scripts/install-target.py" && -f "$SCRIPT_DIR/scripts/patch-repair.py" ]] \
   || die "Missing support files. Clone the full repository before building."
 # shellcheck source=lib/pc-support.sh
 source "$SCRIPT_DIR/lib/pc-support.sh"
@@ -171,6 +174,14 @@ fi
 if [[ -n "$REMOTE_PLAY_DIR" ]]; then
   REMOTE_PLAY_DIR="$(realpath "$REMOTE_PLAY_DIR")"
   [[ -r "$REMOTE_PLAY_DIR/remote-play-build.json" ]] || die "Incomplete Remote Play artifact"
+fi
+if [[ -n "$NATIVE_COMPOSITOR_DIR" ]]; then
+  NATIVE_COMPOSITOR_DIR="$(realpath "$NATIVE_COMPOSITOR_DIR")"
+  for file in steamwebhelper-nv-tfp-vk.so nvtfp-helper native-compositor-build.json steam-nvtfp-LICENSE; do
+    [[ -r "$NATIVE_COMPOSITOR_DIR/$file" ]] || die "Incomplete native compositor artifact"
+  done
+elif [[ $PREFLIGHT != 1 ]]; then
+  die "Build the native compositor and pass --native-compositor-dir"
 fi
 if [[ -n "$GAMESCOPE_DIR" ]]; then
   # The artifact is carried, never forced. pc_install_gamescope asks the artifact
@@ -525,8 +536,8 @@ fi
 # Reusing an overlay from another image or addon selection can mix kernels
 # and leave a disabled addon in the output. The package download cache is kept.
 CACHE_KEY="$( {
-  sha256sum "$SCRIPT_DIR/scripts/embedded-theme-bridge.py" "$SCRIPT_DIR/scripts/embedded-theme-bridge.js" "$SCRIPT_DIR/scripts/css-loader-snapshot.py"
-  sha256sum "$SCRIPT_DIR/scripts/notification-renderer.py" "$IMG" "$SCRIPT_DIR/steamos-nvidia-installer.sh" "$SCRIPT_DIR/lib/pc-support.sh" "$SCRIPT_DIR/scripts/hdr-defaults.py" "$SCRIPT_DIR/scripts/safe-graphics.py" "$SCRIPT_DIR/scripts/bluetooth-resume.py" "$SCRIPT_DIR/scripts/install-target.py" "$SCRIPT_DIR/scripts/patch-repair.py"
+  sha256sum "$SCRIPT_DIR/scripts/legacy-ui-migration.py" "$SCRIPT_DIR/scripts/gpu-helper.sh" "$SCRIPT_DIR/scripts/gpu-launcher.sh"
+  sha256sum "$SCRIPT_DIR/scripts/native-compositor.py" "$IMG" "$SCRIPT_DIR/steamos-nvidia-installer.sh" "$SCRIPT_DIR/lib/pc-support.sh" "$SCRIPT_DIR/scripts/hdr-defaults.py" "$SCRIPT_DIR/scripts/safe-graphics.py" "$SCRIPT_DIR/scripts/bluetooth-resume.py" "$SCRIPT_DIR/scripts/install-target.py" "$SCRIPT_DIR/scripts/patch-repair.py"
   sha256sum "$SCRIPT_DIR/VERSION"
   if [[ -n "$NVENC_DIR" ]]; then
     (cd "$NVENC_DIR" && find . -type f -print0 | sort -z | xargs -0 sha256sum)
@@ -537,6 +548,7 @@ CACHE_KEY="$( {
   if [[ -n "$GAMESCOPE_DIR" ]]; then
     sha256sum "$GAMESCOPE_DIR/root/usr/bin/gamescope" "$GAMESCOPE_DIR/gamescope-build.json" "$GAMESCOPE_DIR/Gamescope-LICENSE"
   fi
+  sha256sum "$NATIVE_COMPOSITOR_DIR"/*
   if [[ -n "$MANGOAPP_DIR" ]]; then
     sha256sum "$MANGOAPP_DIR/mangoapp" "$MANGOAPP_DIR/mangoapp-build.json" "$MANGOAPP_DIR/MangoHud-LICENSE"
   fi
@@ -636,10 +648,10 @@ log "Built nvidia-open $NVIDIA_VER for $KVER"
 
 mkdir -p "$MNT/usr/lib/steamos-nvidia"
 install -m 644 "$SCRIPT_DIR/lib/pc-support.sh" "$MNT/usr/lib/steamos-nvidia/pc-support.sh"
-install -m 644 "$SCRIPT_DIR/scripts/notification-renderer.py" "$MNT/usr/lib/steamos-nvidia/notification-renderer.py"
-install -m 644 "$SCRIPT_DIR/scripts/embedded-theme-bridge.py" "$MNT/usr/lib/steamos-nvidia/embedded-theme-bridge.py"
-install -m 644 "$SCRIPT_DIR/scripts/embedded-theme-bridge.js" "$MNT/usr/lib/steamos-nvidia/embedded-theme-bridge.js"
-install -m 644 "$SCRIPT_DIR/scripts/css-loader-snapshot.py" "$MNT/usr/lib/steamos-nvidia/css-loader-snapshot.py"
+install -m 644 "$SCRIPT_DIR/scripts/native-compositor.py" "$MNT/usr/lib/steamos-nvidia/native-compositor.py"
+install -m 644 "$SCRIPT_DIR/scripts/legacy-ui-migration.py" "$MNT/usr/lib/steamos-nvidia/legacy-ui-migration.py"
+install -m 755 "$SCRIPT_DIR/scripts/gpu-helper.sh" "$MNT/usr/lib/steamos-nvidia/gpu-helper.sh"
+install -m 755 "$SCRIPT_DIR/scripts/gpu-launcher.sh" "$MNT/usr/lib/steamos-nvidia/gpu-launcher.sh"
 install -m 644 "$SCRIPT_DIR/scripts/hdr-defaults.py" "$MNT/usr/lib/steamos-nvidia/hdr-defaults.py"
 install -m 755 "$SCRIPT_DIR/scripts/safe-graphics.py" "$MNT/usr/lib/steamos-nvidia/safe-graphics.py"
 install -m 755 "$SCRIPT_DIR/scripts/bluetooth-resume.py" "$MNT/usr/lib/steamos-nvidia/bluetooth-resume.py"
@@ -840,7 +852,7 @@ source /usr/lib/steamos-nvidia/pc-support.sh
 DRIVER_CONFIG="$(/usr/bin/python3 -I /usr/lib/steamos-nvidia/driver-change.py request-config)"
 source "$DRIVER_CONFIG"
 : "${ADD_XPADNEO:=0}" "${XPADNEO_VERSION:=v0.10.4}" "${XPADNEO_SHA256:=}" "${TRIM_CUDA:=0}"
-FINGERPRINT="$( { sha256sum < "$DRIVER_CONFIG"; sha256sum /usr/lib/steamos-nvidia/notification-renderer.py /usr/lib/steamos-nvidia/embedded-theme-bridge.py /usr/lib/steamos-nvidia/embedded-theme-bridge.js /usr/lib/steamos-nvidia/css-loader-snapshot.py /usr/lib/steamos-nvidia/pc-support.sh /usr/lib/steamos-nvidia/hdr-defaults.py /usr/lib/steamos-nvidia/safe-graphics.py /usr/lib/steamos-nvidia/bluetooth-resume.py /usr/lib/steamos-nvidia/install-target.py /usr/lib/steamos-nvidia/driver-change.py /usr/lib/steamos-nvidia/driver-stage.sh /usr/lib/steamos-nvidia/driver-manager.py /usr/lib/steamos-nvidia/repatch.sh; } | sha256sum | cut -d ' ' -f1)"
+FINGERPRINT="$( { sha256sum < "$DRIVER_CONFIG"; sha256sum /usr/lib/steamos-nvidia/native-compositor.py /usr/lib/steamos-nvidia/legacy-ui-migration.py /usr/lib/steamos-nvidia/gpu-helper.sh /usr/lib/steamos-nvidia/gpu-launcher.sh /usr/lib/steamos-nvidia/pc-support.sh /usr/lib/steamos-nvidia/hdr-defaults.py /usr/lib/steamos-nvidia/safe-graphics.py /usr/lib/steamos-nvidia/bluetooth-resume.py /usr/lib/steamos-nvidia/install-target.py /usr/lib/steamos-nvidia/driver-change.py /usr/lib/steamos-nvidia/driver-stage.sh /usr/lib/steamos-nvidia/driver-manager.py /usr/lib/steamos-nvidia/repatch.sh; } | sha256sum | cut -d ' ' -f1)"
 EXPECTED_XPADNEO=""
 [[ $ADD_XPADNEO -eq 0 ]] || EXPECTED_XPADNEO="$XPADNEO_VERSION"
 WAS_RO=0
@@ -1314,7 +1326,7 @@ fi
   printf 'Update mode: %s\nInstaller: %s\nTrim CUDA: %s\nxpadneo enabled: %s\n' \
     "$UPDATE_MODE" "$ADD_INSTALLER" "$TRIM_CUDA" "$ADD_XPADNEO"
   printf 'Source file SHA256:\n'
-  (cd "$SCRIPT_DIR" && sha256sum VERSION scripts/notification-renderer.py scripts/embedded-theme-bridge.py scripts/embedded-theme-bridge.js scripts/css-loader-snapshot.py steamos-nvidia-installer.sh lib/pc-support.sh scripts/steamos-nvidia-diagnostics scripts/hdr-defaults.py scripts/safe-graphics.py scripts/bluetooth-resume.py scripts/install-target.py scripts/patch-repair.py)
+  (cd "$SCRIPT_DIR" && sha256sum VERSION scripts/native-compositor.py scripts/legacy-ui-migration.py scripts/gpu-helper.sh scripts/gpu-launcher.sh steamos-nvidia-installer.sh lib/pc-support.sh scripts/steamos-nvidia-diagnostics scripts/hdr-defaults.py scripts/safe-graphics.py scripts/bluetooth-resume.py scripts/install-target.py scripts/patch-repair.py)
 } > "$MNT/usr/lib/steamos-nvidia/build-info.txt"
 
 if [[ $EXPERIMENTAL_BETA == 1 ]]; then
@@ -1334,6 +1346,9 @@ if [[ -n "$MANGOAPP_DIR" ]]; then
   install -m 755 "$MANGOAPP_DIR/mangoapp" "$MNT/usr/lib/steamos-nvidia/mangoapp"
   install -m 644 "$MANGOAPP_DIR/mangoapp-build.json" "$MANGOAPP_DIR/MangoHud-LICENSE" "$MNT/usr/lib/steamos-nvidia/"
 fi
+mkdir -p "$MNT/usr/lib/steamos-nvidia/native-compositor"
+install -m 755 "$NATIVE_COMPOSITOR_DIR/steamwebhelper-nv-tfp-vk.so" "$NATIVE_COMPOSITOR_DIR/nvtfp-helper" "$MNT/usr/lib/steamos-nvidia/native-compositor/"
+install -m 644 "$NATIVE_COMPOSITOR_DIR/native-compositor-build.json" "$NATIVE_COMPOSITOR_DIR/steam-nvtfp-LICENSE" "$MNT/usr/lib/steamos-nvidia/native-compositor/"
 pc_install_display_policy "$MNT" || die "Could not install the SDR default"
 pc_install_mangoapp "$MNT" || die "Could not install MangoApp"
 if [[ -n "$GAMESCOPE_DIR" ]]; then
