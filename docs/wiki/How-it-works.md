@@ -611,10 +611,10 @@ capability hook and leaves global underlay reporting unchanged. No GLX interpose
 or extra GPU-to-CPU image-copy path is introduced. Gamescope is the same 3.17.1
 build carried by 0.2.9.
 
-Both menus were checked with a controller on the home screen and over a running
-game on the RTX 5060 PC, with SteamOS 3.9.8 Stable and NVIDIA 620.73.04. The owner
-confirmed smooth animations, removal of the rectangle and strips, and working
-SPlug interaction. Switching back to the previous behavior and then reapplying
+I checked both menus with a controller on the home screen and over a running
+game on the RTX 5060 PC, with SteamOS 3.9.8 Stable and NVIDIA 620.73.04. I confirmed
+smooth animations, removal of the rectangle and strips, and working SPlug
+interaction. Switching back to the previous behavior and then reapplying
 the fix confirmed the difference. These menu tests do not establish support for
 other client assets or all plugin, voice and keyboard interactions.
 
@@ -624,6 +624,43 @@ patch without replacing its original backup, and `disable` restores both
 selectors together. Earlier reviewed client profiles retain their notification
 fix; they do not receive an unreviewed menu change. Unknown or partially modified
 assets are left untouched.
+
+### Themes in embedded menus
+
+Installer 0.3.1 adds a temporary UI and theme compatibility layer. CSS Loader
+normally sends some theme sheets to separate MainMenu, QuickAccess and
+notification windows. The embedded renderer puts those surfaces inside Steam's
+main page, so those window-specific sheets would otherwise miss them.
+
+The helper reads the installed, reviewed CSS Loader 2.1.3 compiler in an isolated
+process, with saving, browser hooks and network access disabled. It preserves
+theme selection, options, class translation, dependencies and cascade order.
+Only sheets addressed to the missing windows are applied to the matching embedded
+surfaces through CSS scopes. Sheets already targeting the main page are not
+duplicated. Theme files and CSS Loader itself are not changed.
+
+The service runs as the Steam user, waits for CSS Loader's main-page styles and
+reconnects after Steam reloads. It notices theme/configuration changes and removes
+its own styles when a theme is disabled, when the client is unrecognized, or if the
+helper disconnects. It does not start or repair a plugin loader. Python's standard
+library provides its loopback connection, so no extra Python package is required.
+
+Stable client **1794536281** and Beta **1796769581** were reviewed and tested with
+Float **1.2.0** on SteamOS 3.9.8. Beta uses a different module entry and UI asset;
+the renderer identifies the current entry before selecting an asset, including
+when files from the previous channel remain on disk. It retains the same verified
+backup and restore behavior.
+
+Other themes must still support that Steam client's CSS classes. Older Float
+versions do not fully support the reviewed Beta. Unsupported window-only font,
+animation or import rules cause the extra bridge styles to be removed, with a
+reason in the local status file; they are not silently applied to the whole page.
+An unknown CSS Loader compiler is also refused until reviewed. Compatibility with
+every theme is not implied by the Float test.
+
+This layer is intended to be retired when Valve fixes the underlying rendering
+issue or a better transparent rendering method becomes available. It does not
+change Gamescope, the NVIDIA driver or the theme's choice of background opacity.
 
 ### Startup and recovery
 

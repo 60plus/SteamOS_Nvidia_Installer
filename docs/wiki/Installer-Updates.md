@@ -85,7 +85,7 @@ before you update.
 
 ## Updating from an older installer
 
-For the current 0.3.0 release, installed tools 0.2.2 or newer can update directly
+For the current 0.3.1 release, installed tools 0.2.2 or newer can update directly
 through the update window, subject to the SteamOS checks below. Tools from 0.1.9 to
 0.2.1 still check the previous repository, whose latest release is 0.2.2: install
 0.2.2 first, which moves the update channel here, and the current release is offered after that.
@@ -94,13 +94,17 @@ extra steps; the sequence below avoids skipped files. Future changes to the
 package format or file list may need a different sequence, described in that
 release's instructions.
 
-In particular, **0.2.8 can update directly to 0.3.0**; installing 0.2.9 first is
-not necessary. The 0.3.0 package carries the full integration, including
-Gamescope 3.17.1 from 0.2.9 and the new embedded-menu fix. The archive file list,
-signature format and verification key are unchanged. The published 0.2.8 and
-0.2.9 updater code was used to verify the signed package, read all 21 payload
-files and confirm that the update is offered. This package check is separate
-from installing and rebooting a particular PC.
+In particular, **0.2.8, 0.2.9 and 0.3.0 can update directly to 0.3.1**. No
+intermediate release is needed. The package retains the existing 21-file archive
+contract and carries the new theme helpers inside the signed support script,
+which the existing updater already installs and runs. The published updater code
+from all three versions was checked against the signature, complete payload and
+installation hooks. This package check is separate from installing and rebooting
+a particular PC.
+
+The configured update source and verification key are preserved. A custom test
+source is not substituted for the public GitHub source, and a custom source is
+not silently redirected. Gamescope remains the same 3.17.1 build as 0.2.9.
 
 Two limits apply. An installed version writes only the files it was built knowing about,
 so a file that was added to the list in a later

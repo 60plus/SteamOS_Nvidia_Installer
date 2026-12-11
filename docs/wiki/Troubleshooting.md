@@ -463,6 +463,45 @@ change. An unknown client is left unchanged. See
 [embedded Steam side menus](How-it-works.md#embedded-steam-side-menus) for the
 tested client and the checks that protect its original files.
 
+### Themes missing from embedded menus or notifications
+
+Installer 0.3.1 bridges CSS Loader's separate-window styles into the embedded
+Steam Menu, Quick Access Menu and notifications. Use CSS Loader 2.1.3 and a theme
+that supports your Steam client. Float 1.2.0 was checked with Stable 1794536281
+and Beta 1796769581; an older Float may only partially change the Beta's appearance.
+
+Check the helper as your normal Steam user:
+
+```bash
+systemctl --user status steamos-nvidia-theme-bridge.service
+cat ~/.local/state/steamos-nvidia/themes/status.json
+```
+
+`css-loader-not-ready` means the bridge is waiting for CSS Loader. Confirm that
+your plugin loader and CSS Loader are running. This helper does not fix a plugin
+loader's startup or Steam Beta compatibility. `waiting-for-reviewed-patched-steam`
+means the loaded UI files are outside the reviewed embedded profiles, or the
+renderer workaround has not been applied. `unsupported-stylesheet` identifies a
+theme feature that cannot currently be safely scoped. The base renderer remains
+independent of the theme bridge.
+
+To disable only the bridge, leaving the notification/menu renderer in place:
+
+```bash
+systemctl --user mask --now steamos-nvidia-theme-bridge.service
+```
+
+To restore it:
+
+```bash
+systemctl --user unmask steamos-nvidia-theme-bridge.service
+systemctl --user start steamos-nvidia-theme-bridge.service
+```
+
+The service writes only its state under the user account and its own temporary
+styles in Steam. It does not edit your theme or CSS Loader configuration. Disabling
+the theme in CSS Loader also removes the corresponding bridge styles.
+
 ### KDE reports that gamescope crashed when you leave Game Mode
 
 Not caused by this project, and it does not interrupt what you were doing. Leaving

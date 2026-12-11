@@ -20,6 +20,8 @@ class Notifications(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / 'steamui').mkdir()
+        (self.root / 'steamui/index.html').write_bytes(b'<script src="/library.js"></script>')
+        (self.root / 'steamui/library.js').write_bytes(b'legacy loader fixture;')
         self.state = self.root / 'state'
         self.state.mkdir()
         self.target = self.root / 'steamui' / n.ASSET
@@ -500,6 +502,134 @@ worker.startup(Path(sys.argv[2]),Path(sys.argv[3]))
             entry.mkdir(parents=True)
             (entry / 'cmdline').write_bytes(argv)
         self.assertEqual(n.browser_processes(proc), [42])
+
+    def beta_client(self):
+        entry = b'<script type="module" src="/library.js?contenthash=test"></script>'
+        loader = b'const __vite__mapDeps=[];import("./chunk~5ad53110ba.js");'
+        original = b'Beta;' + n.BETA_BEFORE + b';a=x6();' + n.BETA_MENU_BEFORE + b';end'
+        (self.root / 'steamui/index.html').write_bytes(entry)
+        (self.root / 'steamui/library.js').write_bytes(loader)
+        target = self.root / 'steamui' / n.BETA_ASSET
+        target.write_bytes(original)
+        for name, data in [('BETA_ENTRY_SHA256', entry), ('BETA_LOADER_SHA256', loader), ('BETA_SHA256', original)]:
+            guard = patch.object(n, name, n.digest(data))
+            guard.start()
+            self.addCleanup(guard.stop)
+        return target, original
+
+    def test_beta_ignores_stale_patched_sp_and_restores_exactly(self):
+        old_target, old_original = self.november_client()
+        self.run_action('apply')
+        old_patched = old_target.read_bytes()
+        target, original = self.beta_client()
+        self.assertEqual(self.run_action('status'), 'original renderer on disk')
+        self.assertEqual(self.run_action('apply'), 'selected embedded notifications and menus')
+        self.assertEqual(self.run_action('status'), 'embedded notifications and menus active on disk')
+        self.assertEqual(len(target.read_bytes()), len(original))
+        self.assertIn(b'a=x6();', target.read_bytes())
+        self.assertEqual(self.run_action('apply'), 'already patched')
+        self.assertEqual(old_target.read_bytes(), old_patched)
+        self.assertEqual(self.run_action('restore'), 'restored original renderer')
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(len(list(self.state.glob('*.original'))), 2)
+        # Returning to the classic loader must ignore the leftover Beta chunk.
+        (self.root / 'steamui/index.html').write_bytes(b'<script src="/library.js"></script>')
+        (self.root / 'steamui/library.js').write_bytes(b'legacy loader fixture;')
+        self.assertEqual(self.run_action('status'), 'embedded notifications and menus active on disk')
+        self.assertEqual(self.run_action('restore'), 'restored original renderer')
+        self.assertEqual(old_target.read_bytes(), old_original)
+
+    def test_unknown_beta_loader_never_uses_known_stale_sp(self):
+        old_target, old_original = self.november_client()
+        target, original = self.beta_client()
+        loader = self.root / 'steamui/library.js'
+        loader.write_bytes(loader.read_bytes() + b'new client')
+        for action in ('status', 'apply', 'restore'):
+            self.assertIn('unsupported', self.run_action(action))
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(old_target.read_bytes(), old_original)
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_unknown_beta_bundle_never_reloads_or_changes_stale_sp(self):
+        old_target, old_original = self.november_client()
+        target, original = self.beta_client()
+        target.write_bytes(original + b'new client')
+        with patch.object(n, 'browser_processes', return_value=[42]), \
+                patch.object(n.os, 'pidfd_open', return_value=99), \
+                patch.object(n.os, 'close'), patch.object(n.time, 'sleep'), \
+                patch.object(n.signal, 'pidfd_send_signal') as kill:
+            self.assertIn('unsupported', n.startup(self.root, self.state))
+            kill.assert_not_called()
+        self.assertEqual(old_target.read_bytes(), old_original)
+        self.assertEqual(list(self.state.glob('*.original')), [])
+
+    def test_missing_beta_asset_does_not_fall_back(self):
+        self.november_client()
+        target, _ = self.beta_client()
+        target.unlink()
+        self.assertIn('unsupported', self.run_action('apply'))
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_missing_entry_rejects_stale_asset(self):
+        self.november_client()
+        (self.root / 'steamui/index.html').unlink()
+        self.assertIn('unsupported', self.run_action('status'))
+        self.assertIn('unsupported', self.run_action('apply'))
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_unknown_esm_entry_rejects_stale_asset(self):
+        self.november_client()
+        self.beta_client()
+        (self.root / 'steamui/index.html').write_bytes(b'<script type="module" src="/new-entry.js"></script>')
+        self.assertIn('unsupported', self.run_action('status'))
+        self.assertIn('unsupported', self.run_action('apply'))
+
+    def test_beta_entry_and_target_symlinks_rejected(self):
+        target, original = self.beta_client()
+        for path in (target, self.root / 'steamui/index.html', self.root / 'steamui/library.js'):
+            saved = path.read_bytes()
+            other = self.root / ('other-' + path.name)
+            other.write_bytes(saved)
+            path.unlink()
+            path.symlink_to(other)
+            with self.assertRaises(OSError):
+                self.run_action('apply')
+            self.assertEqual(other.read_bytes(), saved)
+            path.unlink()
+            path.write_bytes(saved)
+        self.assertEqual(target.read_bytes(), original)
+
+    def test_beta_loader_change_during_backup_blocks_write(self):
+        target, original = self.beta_client()
+        real_replace = n.replace
+        loader = self.root / 'steamui/library.js'
+        def concurrent_update(path, data, mode):
+            real_replace(path, data, mode)
+            if path.parent == self.state:
+                loader.write_bytes(loader.read_bytes() + b'new client')
+        with patch.object(n, 'replace', side_effect=concurrent_update):
+            with self.assertRaisesRegex(ValueError, 'Steam entry changed'):
+                self.run_action('apply')
+        self.assertEqual(target.read_bytes(), original)
+
+    def test_beta_corrupt_backup_blocks_restore(self):
+        target, original = self.beta_client()
+        self.run_action('apply')
+        patched = target.read_bytes()
+        (self.state / (n.digest(original) + '.original')).write_bytes(b'bad')
+        with self.assertRaisesRegex(ValueError, 'Backup verification failed'):
+            self.run_action('restore')
+        self.assertEqual(target.read_bytes(), patched)
+
+    def test_beta_startup_reloads_once(self):
+        self.beta_client()
+        with patch.object(n, 'browser_processes', return_value=[42]), \
+                patch.object(n.os, 'pidfd_open', return_value=99), \
+                patch.object(n.os, 'close'), patch.object(n.time, 'sleep'), \
+                patch.object(n.signal, 'pidfd_send_signal') as kill:
+            self.assertIn('reloaded', n.startup(self.root, self.state))
+            self.assertEqual(n.startup(self.root, self.state), 'already patched')
+            kill.assert_called_once_with(99, n.signal.SIGTERM)
 
 
 if __name__ == '__main__':

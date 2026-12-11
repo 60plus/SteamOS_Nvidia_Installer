@@ -274,7 +274,7 @@ SteamOS release or at the version of the Gamescope package the system ships: the
 asked whether it accepts the flags the Game Mode session will pass it, and it is used when it does.
 An earlier build was verified on SteamOS 3.9.2 Preview. Installer 0.2.7, using Gamescope
 3.17.0, was also verified after a SteamOS update to 3.9.5: the installed integration and
-Gamescope were preserved, and the owner confirmed notifications, menus over games, streaming
+Gamescope were preserved, and I confirmed notifications, menus over games, streaming
 in both directions, HDR, VRR and 4K/1440p transitions. This is evidence from the project's
 NVIDIA PC, not a guarantee for every future Beta or Preview update.
 

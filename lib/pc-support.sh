@@ -182,6 +182,7 @@ TimeoutStartSec=960
 # and reads a 14 MB asset, but the run is idempotent and stops at "already patched".
 NOTIFICATION_WORKER
   fi
+  pc_install_theme_bridge "$root" || return 1
   [[ -f "$root/usr/lib/steamos-nvidia/safe-graphics.py" ]] || return 1
   mkdir -p "$root/usr/bin" "$root/usr/share/applications" "$root/usr/lib/systemd/user/gamescope-session.service.d"
   ln -sfn /usr/lib/steamos-nvidia/safe-graphics.py "$root/usr/bin/steamos-nvidia-safe-graphics"
@@ -359,6 +360,35 @@ BT_SERVICE
   ln -sfn "../$unit" "$root/usr/lib/systemd/user/default.target.wants/$unit"
 }
 
+pc_install_theme_bridge() {
+  local root="$1" base="$1/usr/lib/steamos-nvidia" file present=0
+  local unit=steamos-nvidia-theme-bridge.service
+  for file in embedded-theme-bridge.py embedded-theme-bridge.js css-loader-snapshot.py; do
+    [[ ! -f "$base/$file" ]] || present=$((present + 1))
+  done
+  # Older payloads do not carry the bridge. A partial delivery is an error.
+  [[ $present -ne 0 ]] || return 0
+  [[ $present -eq 3 ]] || { echo 'Incomplete embedded theme bridge.' >&2; return 1; }
+  mkdir -p "$root/usr/lib/systemd/user/default.target.wants" || return 1
+  cat > "$root/usr/lib/systemd/user/$unit" <<'THEME_BRIDGE'
+[Unit]
+Description=Adapt CSS Loader themes to embedded Steam menus and notifications
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/lib/steamos-nvidia/embedded-theme-bridge.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+UMask=0077
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
+THEME_BRIDGE
+  ln -sfn "../$unit" "$root/usr/lib/systemd/user/default.target.wants/$unit"
+}
+
 # Manifest covers shipped files, not preferences or version-dependent capture status.
 pc_write_addon_manifest() {
   local root="$1"
@@ -375,6 +405,11 @@ pc_write_addon_manifest() {
     usr/share/applications/steamos-nvidia-normal-graphics.desktop) > "$root/usr/lib/steamos-nvidia/addons.sha256"
   if [[ -f "$root/usr/lib/steamos-nvidia/notification-renderer.py" ]]; then
     (cd "$root" && sha256sum usr/lib/steamos-nvidia/notification-renderer.py usr/lib/systemd/user/steam-launcher.service.d/25-nvidia-notifications.conf 'usr/lib/systemd/user/app-steam@.service.d/25-nvidia-notifications.conf' usr/lib/systemd/user/steamos-nvidia-notifications.service) >> "$root/usr/lib/steamos-nvidia/addons.sha256" || return 1
+  fi
+  if [[ -f "$root/usr/lib/steamos-nvidia/embedded-theme-bridge.py" ]]; then
+    (cd "$root" && sha256sum usr/lib/steamos-nvidia/embedded-theme-bridge.py \
+      usr/lib/steamos-nvidia/embedded-theme-bridge.js usr/lib/steamos-nvidia/css-loader-snapshot.py \
+      usr/lib/systemd/user/steamos-nvidia-theme-bridge.service) >> "$root/usr/lib/steamos-nvidia/addons.sha256" || return 1
   fi
   if [[ -d "$root/usr/lib/steamos-nvidia/nvenc" ]]; then
     (cd "$root" && find usr/lib/steamos-nvidia/nvenc -type f -print0 | sort -z | xargs -0 sha256sum && sha256sum usr/lib32/dri/nvidia_drv_video.so usr/lib/systemd/user/steamos-nvidia-nvenc.service usr/lib/systemd/user/steam-launcher.service.d/45-nvidia-nvenc.conf 'usr/lib/systemd/user/app-steam@.service.d/45-nvidia-nvenc.conf') >> "$root/usr/lib/steamos-nvidia/addons.sha256" || return 1
@@ -420,6 +455,11 @@ pc_check_addons() {
   [[ $(readlink "$root/usr/lib/systemd/user/default.target.wants/$unit") == "../$unit" ]] || {
     echo 'Bluetooth audio resume activation link is missing or changed.' >&2; return 1;
   }
+  if [[ -f "$root/usr/lib/steamos-nvidia/embedded-theme-bridge.py" ]]; then
+    [[ $(readlink "$root/usr/lib/systemd/user/default.target.wants/steamos-nvidia-theme-bridge.service") == ../steamos-nvidia-theme-bridge.service ]] || {
+      echo 'Embedded theme bridge activation link is missing or changed.' >&2; return 1;
+    }
+  fi
 }
 
 # The target's loader checks its own dependency graph and symbol versions.

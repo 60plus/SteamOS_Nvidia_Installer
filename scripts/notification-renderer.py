@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import os
 from pathlib import Path
+import re
 import stat
 import signal
 import time
@@ -35,6 +36,17 @@ SP_NOV13_AFTER = b'gt=Ut&&Et,kt=!0         ;return Tt?.IsVRGamepadUIOverlayWindo
 # the global underlay capability unchanged. Older profiles retain toasts only.
 SP_NOV13_MENU_BEFORE = b'if(Kr.IN_VR)return Wi?void 0:(0,e.jsx)(z2.v_,{loggedIn:Er,ModalManager:xt});if(ri){const en=fr==o1.Ez.Main||fr==o1.Ez.QuickAccess&&!_r;'
 SP_NOV13_MENU_AFTER = SP_NOV13_MENU_BEFORE.replace(b'if(ri)', b'if(!0)')
+# Steam client Beta 1796769581 uses ES modules and no longer loads sp.js.
+# Bind this profile to the reviewed entry and loader as well as the UI bundle,
+# so an old, correctly patched sp.js cannot masquerade as the active asset.
+BETA_ENTRY_SHA256 = '9c94d705dfe7b4c258bf2e5470a0008c84e23c347bd078876734be9399236553'
+BETA_LOADER_SHA256 = '20afe2ac63003ffd0af855dbabdb1198346afcf173466b8b1f4aa074b70e6b30'
+BETA_ASSET = 'chunk~5ad53110ba.js'
+BETA_SHA256 = '236eb69d8ca45e386b57b7813d3aed5177a2f887f8faa83c4b59028494aa69c8'
+BETA_BEFORE = b's=i&&a,c=x6();return o?.IsVRGamepadUIOverlayWindow()'
+BETA_AFTER = b's=i&&a,c=!0  ;return o?.IsVRGamepadUIOverlayWindow()'
+BETA_MENU_BEFORE = b'if(i.IN_VR)return c||!l?void 0:(0,Y.jsx)(eIi,{loggedIn:r,ModalManager:t});if(a){let e=n==NR.Main||n==NR.QuickAccess&&!o;'
+BETA_MENU_AFTER = BETA_MENU_BEFORE.replace(b'if(a)', b'if(1)')
 # Client updates can finish well after the launcher starts (218 s observed).
 # Keep this below the generated service's TimeoutStartSec by 60 seconds.
 STARTUP_WAIT_SECONDS = 900
@@ -89,8 +101,37 @@ def original_for_profile(data, expected, edits, old_after):
     return None
 
 
+def client_entry(steam):
+    """Identify the installed entry before considering leftover UI bundles."""
+    ui = steam / 'steamui'
+    snapshots = []
+    for name in ('index.html', 'library.js'):
+        path = ui / name
+        if not path.exists() and not path.is_symlink():
+            return None, ()
+        data, _ = read_regular(path)
+        snapshots.append((path, data))
+    entry, loader = (data for _, data in snapshots)
+    if not re.search(br'<script\b[^>]*\bsrc=["\']/library\.js(?:\?[^"\']*)?["\']', entry, re.I):
+        return None, ()
+    if (re.search(br'<script\b[^>]*\btype\s*=\s*["\']module["\']', entry, re.I)
+            or b'__vite__mapDeps' in loader):
+        if digest(entry) != BETA_ENTRY_SHA256 or digest(loader) != BETA_LOADER_SHA256:
+            return None, ()
+        return 'beta-esm', snapshots
+    return 'legacy', snapshots
+
+
+def verify_entry(snapshots):
+    if any(read_regular(path)[0] != data for path, data in snapshots):
+        raise ValueError('Steam entry changed during operation; retry at next start')
+
+
 def update(steam, state, action):
     """Never infer compatibility from a filename or a matching snippet alone."""
+    layout, snapshots = client_entry(steam)
+    if layout is None:
+        return 'unsupported: Steam UI entry is absent or not reviewed; no files modified'
     profiles = [
         (ORIGINAL_SHA256, ((BEFORE, AFTER),), LEGACY_AFTER),
         ('1da08ac81e2ad5c56e868bc7b18cd940d0e990a142fa26bc2445dd9ec7813c98',
@@ -102,8 +143,16 @@ def update(steam, state, action):
     # sp.js contains that UI. This marker only restricts selection: a complete
     # original (or exactly reversible patched) hash is still required below.
     target = steam / 'steamui' / SP_ASSET
-    sp_data = read_regular(target) if target.exists() or target.is_symlink() else None
-    if sp_data and b'IsVRGamepadUIOverlayWindow' in sp_data[0]:
+    sp_data = (read_regular(target) if layout == 'legacy'
+               and (target.exists() or target.is_symlink()) else None)
+    if layout == 'beta-esm':
+        target = steam / 'steamui' / BETA_ASSET
+        if not target.exists() and not target.is_symlink():
+            return 'unsupported: reviewed Beta UI asset is absent; no files modified'
+        data, mode = read_regular(target)
+        profiles = [(BETA_SHA256,
+                     ((BETA_BEFORE, BETA_AFTER), (BETA_MENU_BEFORE, BETA_MENU_AFTER)), None)]
+    elif sp_data and b'IsVRGamepadUIOverlayWindow' in sp_data[0]:
         data, mode = sp_data
         profiles = [(expected, ((SP_BEFORE, SP_AFTER),), None)
                     for expected in (SP_ORIGINAL_SHA256, SP_OCT21_SHA256)]
@@ -122,6 +171,7 @@ def update(steam, state, action):
             break
     else:
         return 'unsupported: Steam asset changed; no files modified'
+    verify_entry(snapshots)
     if action == 'status':
         if len(edits) > 1 and applied:
             return ('embedded notifications and menus active on disk'
@@ -154,8 +204,12 @@ def update(steam, state, action):
         else:
             replace(backup, source, 0o600)
         if data == result:
+            verify_entry(snapshots)
+            if read_regular(target)[0] != data:
+                raise ValueError('Steam asset changed during operation; retry at next start')
             return 'already patched'
     # Avoid replacing a client update that arrived while preparing the backup.
+    verify_entry(snapshots)
     if read_regular(target)[0] != data:
         raise ValueError('Steam asset changed during operation; retry at next start')
     replace(target, result, mode)

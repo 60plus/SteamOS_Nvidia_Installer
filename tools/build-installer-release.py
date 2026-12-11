@@ -19,14 +19,19 @@ spec.loader.exec_module(m)
 def bundled_support():
     # Keep the archive contract accepted by public 0.1.0/0.1.1 updaters.
     # Their existing apply step sources this signed script before installing units.
-    helper = (ROOT / 'scripts/notification-renderer.py').read_bytes()
-    encoded = base64.b64encode(helper).decode()
-    sha = hashlib.sha256(helper).hexdigest()
-    function = f'''
-# Generated from scripts/notification-renderer.py by the release builder.
-pc_install_bundled_notification_renderer() {{
-  local root="$1" target="$1/usr/lib/steamos-nvidia/notification-renderer.py" staged
+    function = '''
+# Generated from the Steam UI helpers in scripts/ by the release builder.
+pc_install_bundled_notification_renderer() {
+  local root="$1" target staged
   mkdir -p "$root/usr/lib/steamos-nvidia" || return 1
+'''
+    for name in ('notification-renderer.py', 'embedded-theme-bridge.py',
+                 'embedded-theme-bridge.js', 'css-loader-snapshot.py'):
+        helper = (ROOT / 'scripts' / name).read_bytes()
+        encoded = base64.b64encode(helper).decode()
+        sha = hashlib.sha256(helper).hexdigest()
+        function += f'''
+  target="$root/usr/lib/steamos-nvidia/{name}"
   staged="$(mktemp "$target.XXXXXX")" || return 1
   if ! printf '%s' '{encoded}' | base64 -d > "$staged"; then
     rm -f "$staged"; return 1
@@ -34,9 +39,9 @@ pc_install_bundled_notification_renderer() {{
   if [[ $(sha256sum "$staged" | cut -d ' ' -f1) != {sha} ]]; then
     rm -f "$staged"; return 1
   fi
-  chmod 644 "$staged" && mv "$staged" "$target"
-}}
+  chmod 644 "$staged" && mv "$staged" "$target" || {{ rm -f "$staged"; return 1; }}
 '''
+    function += '}\n'
     return (ROOT / 'lib/pc-support.sh').read_bytes() + function.encode()
 
 
