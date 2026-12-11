@@ -408,7 +408,12 @@ python3 /usr/lib/steamos-nvidia/notification-renderer.py status
 
 The command prints one line:
 
-- `embedded renderer active on disk`: the workaround is applied.
+- `embedded notifications and menus active on disk`: both workarounds are applied.
+- `embedded notifications active on disk; menus pending`: the older notification
+  patch is present on the client supported by the new menu fix. The next Steam
+  start upgrades it, or use `enable` and then restart Steam.
+- `embedded renderer active on disk`: the notification workaround is applied to
+  an earlier supported client profile; that profile has no menu change.
 - `original renderer on disk`: your Steam client is one of the reviewed versions, but the
   workaround is not applied at this moment. It is applied a little after Steam's own browser
   starts, so start Steam, give it a minute and check again, or use the `enable` command below.
@@ -439,6 +444,24 @@ python3 /usr/lib/steamos-nvidia/notification-renderer.py disable
 Use `enable` instead of `disable` to apply it again. See
 [How it works](How-it-works.md#embedded-steam-notifications) for the checks and
 startup limitations. Safe Graphics has not removed this symptom.
+
+### Black strips around the Steam and Quick Access menus
+
+A full-height black rectangle can appear just before a side menu opens, with
+black strips remaining above and below it. The earlier notification workaround
+did not change the separate windows used by those menus.
+
+Installer 0.3.0 selects Steam's embedded side menus for the reviewed client asset
+from build `1794536281`. This removed the rectangle and strips on the test PC
+while keeping menu animations smooth, including over a game. Use the same
+`notification-renderer.py status` command above to check it. The existing
+`disable` and `enable` commands control both notifications and menus for this
+profile; restart Steam after changing them, with no game running.
+
+An older supported client keeps its notification fix without the new menu
+change. An unknown client is left unchanged. See
+[embedded Steam side menus](How-it-works.md#embedded-steam-side-menus) for the
+tested client and the checks that protect its original files.
 
 ### KDE reports that gamescope crashed when you leave Game Mode
 

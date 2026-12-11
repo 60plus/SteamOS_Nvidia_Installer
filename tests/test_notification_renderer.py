@@ -322,7 +322,8 @@ worker.startup(Path(sys.argv[2]),Path(sys.argv[3]))
 
     def november_client(self):
         target = self.root / 'steamui' / n.SP_ASSET
-        original = b'November beta;' + n.SP_NOV13_BEFORE + b';end'
+        original = (b'November client;' + n.SP_NOV13_BEFORE
+                    + b';ri=(0,Y3.wv)();' + n.SP_NOV13_MENU_BEFORE + b';end')
         target.write_bytes(original)
         guard = patch.object(n, 'SP_NOV13_SHA256', n.digest(original))
         guard.start()
@@ -336,11 +337,12 @@ worker.startup(Path(sys.argv[2]),Path(sys.argv[3]))
                 patch.object(n.os, 'close'), patch.object(n.time, 'sleep'), \
                 patch.object(n.signal, 'pidfd_send_signal') as kill:
             self.assertIn('reloaded', n.startup(self.root, self.state))
-            self.assertEqual(target.read_bytes(), original.replace(n.SP_NOV13_BEFORE, n.SP_NOV13_AFTER))
+            self.assertEqual(target.read_bytes(), original.replace(n.SP_NOV13_BEFORE, n.SP_NOV13_AFTER)
+                             .replace(n.SP_NOV13_MENU_BEFORE, n.SP_NOV13_MENU_AFTER))
             self.assertEqual(len(target.read_bytes()), len(original))
             self.assertEqual(n.startup(self.root, self.state), 'already patched')
             kill.assert_called_once_with(99, n.signal.SIGTERM)
-        self.assertEqual(self.run_action('status'), 'embedded renderer active on disk')
+        self.assertEqual(self.run_action('status'), 'embedded notifications and menus active on disk')
         self.assertEqual(self.target.read_bytes(), self.original)
         self.assertEqual(self.run_action('restore'), 'restored original renderer')
         self.assertEqual(target.read_bytes(), original)
@@ -388,6 +390,104 @@ worker.startup(Path(sys.argv[2]),Path(sys.argv[3]))
         self.assertEqual(self.run_action('restore'), 'restored original renderer')
         self.assertEqual(target.read_bytes(), october)
         self.assertEqual(len(list(self.state.glob('*.original'))), 2)
+
+    def test_notification_only_upgrade_reloads_once_and_keeps_original_backup(self):
+        target, original = self.november_client()
+        previous = original.replace(n.SP_NOV13_BEFORE, n.SP_NOV13_AFTER)
+        target.write_bytes(previous)
+        backup = self.state / (n.digest(original) + '.original')
+        backup.write_bytes(original)
+        self.assertEqual(self.run_action('status'), 'embedded notifications active on disk; menus pending')
+        with patch.object(n, 'browser_processes', return_value=[42]), \
+                patch.object(n.os, 'pidfd_open', return_value=99), \
+                patch.object(n.os, 'close'), patch.object(n.time, 'sleep'), \
+                patch.object(n.signal, 'pidfd_send_signal') as kill:
+            self.assertIn('selected embedded notifications and menus; reloaded', n.startup(self.root, self.state))
+            self.assertEqual(n.startup(self.root, self.state), 'already patched')
+            kill.assert_called_once_with(99, n.signal.SIGTERM)
+        self.assertEqual(target.read_bytes(), previous.replace(n.SP_NOV13_MENU_BEFORE, n.SP_NOV13_MENU_AFTER))
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(self.run_action('restore'), 'restored original renderer')
+        self.assertEqual(target.read_bytes(), original)
+
+    def test_menu_patch_keeps_hooks_vr_return_and_asset_length(self):
+        target, original = self.november_client()
+        self.run_action('apply')
+        changed = target.read_bytes()
+        self.assertEqual(len(changed), len(original))
+        self.assertIn(b'ri=(0,Y3.wv)();if(Kr.IN_VR)return Wi?void 0:', changed)
+        # Menu selection changes only the two bytes in its local condition.
+        self.assertEqual(sum(a != b for a, b in zip(n.SP_NOV13_MENU_BEFORE, n.SP_NOV13_MENU_AFTER)), 2)
+
+    def test_existing_combined_trial_is_adopted_without_reload_and_can_restore(self):
+        target, original = self.november_client()
+        combined = original.replace(n.SP_NOV13_BEFORE, n.SP_NOV13_AFTER).replace(
+            n.SP_NOV13_MENU_BEFORE, n.SP_NOV13_MENU_AFTER)
+        target.write_bytes(combined)
+        self.assertEqual(self.run_action('status'), 'embedded notifications and menus active on disk')
+        self.assertEqual(list(self.state.iterdir()), [])
+        with patch.object(n, 'browser_processes', return_value=[42]), \
+                patch.object(n.os, 'pidfd_open', return_value=99), \
+                patch.object(n.os, 'close'), patch.object(n.time, 'sleep'), \
+                patch.object(n.signal, 'pidfd_send_signal') as kill:
+            self.assertEqual(n.startup(self.root, self.state), 'already patched')
+            kill.assert_not_called()
+        self.assertEqual(target.read_bytes(), combined)
+        self.assertEqual(self.run_action('restore'), 'restored original renderer')
+        self.assertEqual(target.read_bytes(), original)
+
+    def test_notification_only_upgrade_recovers_missing_backup(self):
+        target, original = self.november_client()
+        target.write_bytes(original.replace(n.SP_NOV13_BEFORE, n.SP_NOV13_AFTER))
+        self.assertEqual(self.run_action('apply'), 'selected embedded notifications and menus')
+        self.assertEqual(self.run_action('restore'), 'restored original renderer')
+        self.assertEqual(target.read_bytes(), original)
+
+    def test_notification_only_upgrade_refuses_conflicting_backup(self):
+        target, original = self.november_client()
+        previous = original.replace(n.SP_NOV13_BEFORE, n.SP_NOV13_AFTER)
+        target.write_bytes(previous)
+        (self.state / (n.digest(original) + '.original')).write_bytes(b'wrong backup')
+        with self.assertRaisesRegex(ValueError, 'Backup verification failed'):
+            self.run_action('apply')
+        self.assertEqual(target.read_bytes(), previous)
+
+    def test_menu_only_or_modified_combined_asset_is_not_accepted(self):
+        target, original = self.november_client()
+        menu_only = original.replace(n.SP_NOV13_MENU_BEFORE, n.SP_NOV13_MENU_AFTER)
+        combined = menu_only.replace(n.SP_NOV13_BEFORE, n.SP_NOV13_AFTER)
+        for value in (menu_only, combined + b'unknown change', combined.replace(b';end', b';edit')):
+            with self.subTest(value=value):
+                target.write_bytes(value)
+                for action in ('status', 'apply', 'restore'):
+                    self.assertIn('unsupported', self.run_action(action))
+                self.assertEqual(target.read_bytes(), value)
+                self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_disabled_startup_preserves_notification_only_asset(self):
+        target, original = self.november_client()
+        previous = original.replace(n.SP_NOV13_BEFORE, n.SP_NOV13_AFTER)
+        target.write_bytes(previous)
+        (self.state / 'disabled').touch()
+        with patch.object(n, 'browser_processes') as processes:
+            self.assertIn('disabled', n.startup(self.root, self.state))
+            processes.assert_not_called()
+        self.assertEqual(target.read_bytes(), previous)
+
+    def test_client_update_during_menu_migration_is_never_overwritten(self):
+        target, original = self.november_client()
+        previous = original.replace(n.SP_NOV13_BEFORE, n.SP_NOV13_AFTER)
+        target.write_bytes(previous)
+        real_replace = n.replace
+        newer = original + b'new client arrived'
+        def concurrent_update(path, data, mode):
+            real_replace(path, data, mode)
+            if path.parent == self.state:
+                target.write_bytes(newer)
+        with patch.object(n, 'replace', side_effect=concurrent_update):
+            with self.assertRaisesRegex(ValueError, 'changed during operation'):
+                self.run_action('apply')
+        self.assertEqual(target.read_bytes(), newer)
 
     def test_browser_detection_accepts_steamrt64_main_process_only(self):
         proc = self.root / 'proc'

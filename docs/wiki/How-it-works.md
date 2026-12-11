@@ -594,8 +594,38 @@ Notifications and Quick Access Menu, including over a game, were confirmed on
 the NVIDIA PC running SteamOS 3.9.6. Controller notifications were also compared
 with the same type on an ASUS ROG Ally running SteamOS 3.9.5 Stable and looked
 the same. Both rendering paths use Steam's own notification component; the
-workaround changes its container, not its content or styling. Gamescope is
-unchanged from 0.2.7.
+workaround changes its container, not its content or styling. Gamescope was
+unchanged in 0.2.8.
+
+### Embedded Steam side menus
+
+Installer 0.3.0 extends the helper for the same reviewed `sp.js` asset from
+client build `1794536281`. It selects Steam's existing embedded Main Menu and
+Quick Access Menu. On the tested NVIDIA PC, the separate menu windows produced
+a black rectangle before the menu animation and black strips above and below
+the menu. Rendering the menus inside the main Steam page removes those regions.
+The notification workaround stays in place.
+
+The menu change is confined to the non-VR branch. It preserves the preceding
+capability hook and leaves global underlay reporting unchanged. No GLX interposer
+or extra GPU-to-CPU image-copy path is introduced. Gamescope is the same 3.17.1
+build carried by 0.2.9.
+
+Both menus were checked with a controller on the home screen and over a running
+game on the RTX 5060 PC, with SteamOS 3.9.8 Stable and NVIDIA 620.73.04. The owner
+confirmed smooth animations, removal of the rectangle and strips, and working
+SPlug interaction. Switching back to the previous behavior and then reapplying
+the fix confirmed the difference. These menu tests do not establish support for
+other client assets or all plugin, voice and keyboard interactions.
+
+The helper accepts the verified original, the notification-only patch from
+0.2.8/0.2.9, or the complete notification-and-menu patch. It upgrades the older
+patch without replacing its original backup, and `disable` restores both
+selectors together. Earlier reviewed client profiles retain their notification
+fix; they do not receive an unreviewed menu change. Unknown or partially modified
+assets are left untouched.
+
+### Startup and recovery
 
 A user service starts with either Steam launcher, in Game Mode and from the desktop
 alike, and waits up to 900 seconds for the main Steam browser process. Client updates
@@ -604,15 +634,15 @@ took 218 seconds. The service allows another minute for the file operation and c
 still be stopped immediately while waiting. The workaround
 is checked again whenever either launcher service starts. An internal Steam client
 restart within the same launcher session may not rerun the service. It accepts
-only a complete SHA-256 hash from its list of reviewed JavaScript assets, verifies a single
-known replacement, saves the original under
+only a complete SHA-256 hash from its list of reviewed JavaScript assets, verifies
+the replacements assigned to that profile, saves the original under
 `~/.local/state/steamos-nvidia/notifications/`, then replaces the asset atomically.
 The replacement preserves the original byte length to avoid triggering Steam's
 routine file-size repair. Full integrity verification can still restore the asset;
 no Steam verification mechanism is disabled. No Steam JavaScript asset is
 distributed with the installer. An unrecognized
 asset is left unchanged, and failure does not block Steam startup. Restoring a
-backup also requires the current file to match this exact patch; a newer Steam
+backup also requires the current file to match a supported patch state; a newer Steam
 asset is never replaced with an older backup.
 
 Steam verifies its client assets during startup and can restore the original UI

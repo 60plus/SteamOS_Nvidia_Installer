@@ -164,7 +164,7 @@ NOTIFICATION_SERVICE
     done
     cat > "$root/usr/lib/systemd/user/steamos-nvidia-notifications.service" <<'NOTIFICATION_WORKER'
 [Unit]
-Description=Apply verified Steam notification workaround after client verification
+Description=Apply verified Steam notification and menu workarounds after client verification
 
 [Service]
 Type=oneshot

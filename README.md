@@ -33,11 +33,12 @@ with a controller or switch to Desktop Mode when you need a full Linux desktop.
 - **Installer tools stay current:** configured images include a desktop updater for signed project fixes.
 - **Built on your machine:** the original recovery image is kept intact. Choose a driver version and produce your own USB image.
 
-Installer 0.2.9 updates the project's compositor to Gamescope 3.17.1. Upstream now
-provides the display-mode filter, so its local patch is removed. The NVIDIA menu
-and GBM corrections remain, together with the notification compatibility from 0.2.8.
-See the [release notes](https://github.com/60plus/SteamOS_Nvidia_Installer/releases/tag/v0.2.9)
-and [how Gamescope is selected](https://github.com/60plus/SteamOS_Nvidia_Installer/wiki/How-it-works#capture-color-correction).
+Installer 0.3.0 removes the black rectangle and strips around the Steam and Quick
+Access menus on the reviewed Steam client, using Steam's existing embedded menus.
+The notification fix is retained, and Gamescope remains the same 3.17.1 build as
+in 0.2.9. Installations on 0.2.8 or 0.2.9 can update directly through the desktop
+updater. See the [release notes](https://github.com/60plus/SteamOS_Nvidia_Installer/releases/tag/v0.3.0)
+and [embedded Steam side menus](https://github.com/60plus/SteamOS_Nvidia_Installer/wiki/How-it-works#embedded-steam-side-menus).
 
 ## The aim is to return to plain SteamOS
 

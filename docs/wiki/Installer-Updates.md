@@ -85,14 +85,23 @@ before you update.
 
 ## Updating from an older installer
 
-For the current 0.2.4 release, installed tools 0.2.2 or newer can update directly
+For the current 0.3.0 release, installed tools 0.2.2 or newer can update directly
 through the update window, subject to the SteamOS checks below. Tools from 0.1.9 to
 0.2.1 still check the previous repository, whose latest release is 0.2.2: install
-0.2.2 first, which moves the update channel here, and 0.2.4 is offered after that.
+0.2.2 first, which moves the update channel here, and the current release is offered after that.
 See [Where updates come from after 0.2.2](#where-updates-come-from-after-022). Older tools need
 extra steps; the sequence below avoids skipped files. Future changes to the
 package format or file list may need a different sequence, described in that
 release's instructions.
+
+In particular, **0.2.8 can update directly to 0.3.0**; installing 0.2.9 first is
+not necessary. The 0.3.0 package carries the full integration, including
+Gamescope 3.17.1 from 0.2.9 and the new embedded-menu fix. The archive file list,
+signature format and verification key are unchanged. The published 0.2.8 and
+0.2.9 updater code was used to verify the signed package, read all 21 payload
+files and confirm that the update is offered. This package check is separate
+from installing and rebooting a particular PC.
+
 Two limits apply. An installed version writes only the files it was built knowing about,
 so a file that was added to the list in a later
 release does not arrive until a version that knows where it goes has been installed. Tools older
