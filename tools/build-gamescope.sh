@@ -10,7 +10,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/build-root-guard.sh"
 require_stable_build_root "$root"
 # Recovery images strip headers while retaining the package database entries.
 # Reinstall build libraries; --needed would leave those headers missing.
-chroot "$root" pacman -S --noconfirm gcc glibc linux-api-headers git meson ninja cmake \
+chroot "$root" pacman -S --noconfirm gcc glibc linux-api-headers git patch meson ninja cmake \
   pkgconf python-mako glslang vulkan-headers vulkan-icd-loader wayland-protocols \
   wayland libdrm libx11 libxcb libxau libxdmcp xorgproto libxcomposite libxdamage \
   libxres xcb-util-errors xcb-util-wm xcb-util-renderutil libxfixes libxext libxi \
@@ -20,9 +20,9 @@ chroot "$root" pacman -S --noconfirm gcc glibc linux-api-headers git meson ninja
   aom rav1e libdisplay-info libliftoff glm benchmark catch2 libcap hwdata libpng \
   lcms2 util-linux-libs xorg-xwayland sdl2-compat systemd-libs dbus libffi expat zlib \
   mesa
-# Gamescope 3.17.0, validated with the NVIDIA integration in installer 0.2.7.
+# Gamescope 3.17.1, validated on the NVIDIA test PC for installer 0.2.9.
 # Keep the SteamOS 3.8 build-root ABI for compatibility with existing installations.
-commit=e6674a98118ca7b098b98a3874b8f195ae1bf750
+commit=1058731efb46f634d3cec0b354aa2d40ad85b5df
 work=$(chroot "$root" mktemp -d /tmp/gamescope-build.XXXXXX)
 printf 'Build source directory: %s%s\n' "$root" "$work"
 chroot "$root" git -C "$work" init -q
@@ -62,7 +62,7 @@ done
 # The installed integration replaces the compositor binary only. Retain the system
 # WSI layer; the 3.17 layer needs newer Vulkan headers and is outside this candidate.
 chroot "$root" meson setup "$work/build" "$work" --buildtype=release --prefix=/usr \
-  --force-fallback-for=libliftoff,vkroots,wayland-server,wayland-client,wayland-cursor,wayland-egl,wayland-scanner,wayland-protocols \
+  --force-fallback-for=libliftoff,vkroots,libdisplay-info,wayland-server,wayland-client,wayland-cursor,wayland-egl,wayland-scanner,wayland-protocols \
   -Denable_gamescope_wsi_layer=false \
   -Dwayland:default_library=static -Dwayland:tests=false -Dwayland:documentation=false \
   -Dwayland:dtd_validation=false -Dwayland-protocols:tests=false
@@ -100,11 +100,13 @@ for p in source.rglob('*'):
         shutil.copyfile(p,dest)
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 metadata={'source':'https://github.com/ValveSoftware/gamescope','commit':commit,
-'upstream_fix':'ff6b924fd0634a51d0fb3755c56c01dca1daadc1','base_version':'3.17.0',
+'upstream_fix':'ff6b924fd0634a51d0fb3755c56c01dca1daadc1','base_version':'3.17.1',
 'status':'experimental; hardware acceptance required',
-'upstream_tag':'3.17.0',
+'upstream_tag':'3.17.1',
 'disabled_components':['gamescope_wsi_layer'],
-'upstream_tag_object':'f6acb89e8d54ea3a94f590c8c249cef4a697fdc3',
+'upstream_mode_filter':'4d55a3a08b0d13bf34ed3d21b1498db2611611e1',
+'removed_downstream_patches':['0004-filter-advertised-modes.patch'],
+'upstream_tag_object':'b7aaac7a49759604d3d5115b454f729f7abf66da',
 'reverted_upstream':['e383171ff1c0f7b5b37f05f2bb67f7c5282b087f'],
 'subprojects_pinned':{'wayland':'1.24.0 736d12ac67c20c60dc406dc49bb06be878501f86',
 'wayland-protocols':'1.47 88223018d1b578d0d8869866da66d9608e05f928'},

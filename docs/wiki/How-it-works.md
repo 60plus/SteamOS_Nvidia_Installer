@@ -270,15 +270,22 @@ installing an unusable overlay.
 ## Capture-color correction
 
 An image built with all components in the [build guide](Build-the-USB-image.md#complete-build)
-includes a separately maintained Gamescope build, based on version 3.17.0 in installer
-0.2.7. The capture-color and sampled-texture fixes are now part of the upstream source,
-so their two downstream patches have been removed. The build retains this project's
-NVIDIA menu composition, advertised-mode filtering and GBM scanout corrections. It also
-adapts the Wayland scanner build and reverts a shared-output allocation change associated
-with NVIDIA Big Picture corruption. The system Gamescope WSI layer remains in use.
-Streaming in both directions, notifications, the Quick Access Menu over games, HDR,
-VRR and 4K/1440p transitions passed testing on the project's NVIDIA PC, including after
-an update to SteamOS 3.9.5. Screenshot formats still need separate acceptance.
+includes a separately maintained Gamescope build, based on version 3.17.1 in installer
+0.2.9. The capture-color and sampled-texture fixes entered our pinned upstream source
+with 0.2.7. In 0.2.9, upstream commit `4d55a3a08b0d13bf34ed3d21b1498db2611611e1`
+also replaces our advertised-mode filter. Three formerly carried patches are now
+provided upstream.
+
+Four patch files remain: Wayland scanner build compatibility, the revert of shared-output
+allocation associated with NVIDIA Big Picture corruption, NVIDIA alpha composition,
+and GBM scanout. The GBM change for 3.17.1 only adapts the patch to the new Meson context.
+The system Gamescope WSI layer remains in use.
+
+The 3.17.1 build passed tests on the project's RTX 5060 PC with SteamOS 3.9.8 Stable
+and NVIDIA 620.73.04: both Steam menus, notifications, HDR, VRR, resolution changes,
+Remote Play in both directions, sleep and operation after restart. The installed
+binary and integration files were verified again after restart. These results apply
+to the tested PC; screenshot formats and other hardware require separate acceptance.
 Custom builders supply the artifact with `--gamescope-dir`.
 
 **The Gamescope pin is temporary and reviewed manually.** With each SteamOS

@@ -33,11 +33,11 @@ with a controller or switch to Desktop Mode when you need a full Linux desktop.
 - **Installer tools stay current:** configured images include a desktop updater for signed project fixes.
 - **Built on your machine:** the original recovery image is kept intact. Choose a driver version and produce your own USB image.
 
-Installer 0.2.8 restores notifications for the current Steam Stable and Beta clients
-while retaining support for previously reviewed clients. Gamescope 3.17.0 and the
-other update components are unchanged from 0.2.7. See the
-[release notes](https://github.com/60plus/SteamOS_Nvidia_Installer/releases/tag/v0.2.8)
-and [notification compatibility](https://github.com/60plus/SteamOS_Nvidia_Installer/wiki/How-it-works#embedded-steam-notifications).
+Installer 0.2.9 updates the project's compositor to Gamescope 3.17.1. Upstream now
+provides the display-mode filter, so its local patch is removed. The NVIDIA menu
+and GBM corrections remain, together with the notification compatibility from 0.2.8.
+See the [release notes](https://github.com/60plus/SteamOS_Nvidia_Installer/releases/tag/v0.2.9)
+and [how Gamescope is selected](https://github.com/60plus/SteamOS_Nvidia_Installer/wiki/How-it-works#capture-color-correction).
 
 ## The aim is to return to plain SteamOS
 

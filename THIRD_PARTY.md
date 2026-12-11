@@ -17,22 +17,23 @@ its dependencies retain their respective licenses; the installer license does
 not replace them. The build script fetches the pinned source and its submodules.
 
 The Gamescope artifact uses [Gamescope](https://github.com/ValveSoftware/gamescope)
-3.17.0, revision `e6674a98118ca7b098b98a3874b8f195ae1bf750`. Gamescope retains its
+3.17.1, revision `1058731efb46f634d3cec0b354aa2d40ad85b5df`. Gamescope retains its
 MIT license; its dependencies retain their own licenses. Distribute the artifact's
 license files and source metadata with it.
 
-The capture-color and sampled-texture fixes by Matthew Schwartz are now included
-in the pinned upstream source, as commits
-`ff6b924fd0634a51d0fb3755c56c01dca1daadc1` and
-`9851c6064cfc783678b27942c0b125f052c6c7fd`. The corresponding downstream patches
-have been removed.
+The capture-color and sampled-texture fixes by Matthew Schwartz are included upstream
+as `ff6b924fd0634a51d0fb3755c56c01dca1daadc1` and
+`9851c6064cfc783678b27942c0b125f052c6c7fd`. Their downstream patches were removed
+with the 3.17.0 update. Advertised-mode filtering is now provided by upstream commit
+`4d55a3a08b0d13bf34ed3d21b1498db2611611e1`, so its local patch is also removed.
 
-`patches/gamescope` contains five patches: Wayland scanner build compatibility;
+`patches/gamescope` contains four patches: Wayland scanner build compatibility;
 a revert of upstream commit `e383171ff1c0f7b5b37f05f2bb67f7c5282b087f`, associated
-with NVIDIA Big Picture corruption; NVIDIA alpha composition; advertised-mode
-filtering; and GBM scanout. Source references are retained in the patches.
-The build script records upstream revisions, dependency versions and patch hashes
-in `gamescope-build.json`.
+with NVIDIA Big Picture corruption; NVIDIA alpha composition; and GBM scanout.
+The GBM patch has only been adjusted for the new Meson context. Source references
+are retained in the patches. The build script records upstream revisions, dependency
+versions and patch hashes in `gamescope-build.json`. The system Gamescope WSI layer
+remains in use.
 
 The optional Remote Play receiver artifact uses
 [nvidia-vaapi-driver](https://github.com/elFarto/nvidia-vaapi-driver), revision
