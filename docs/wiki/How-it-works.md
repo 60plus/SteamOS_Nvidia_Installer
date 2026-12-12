@@ -570,6 +570,15 @@ is disabled in the shipped configuration.
 
 ### Startup and Steam updates
 
+Before launching Steam, the host supervisor verifies the shipped GPU binaries
+and copies the helper, library and launcher into
+`~/.local/share/steamos-nvidia/gpu`. The startup wrapper and helper use this
+home-directory path because Steam Runtime replaces the host's `/usr` inside its
+container. Runtime copies are checked against the installed payload at startup.
+The known wrapper from the withdrawn first 0.3.2 package is migrated automatically.
+If preparation fails, a known managed wrapper is restored to the vendor startup
+file so the normal Steam launcher can still run.
+
 The Game Mode launcher enables GPU compositing and disables Steam's XComposite
 workaround. A user service verifies the shipped binaries and maintains the
 known WebHelper startup wrapper. Steam verification can replace that wrapper;
@@ -611,3 +620,12 @@ screen and over a game on the RTX 5060 PC. Both tested client channels were
 smooth and transparent. A full reboot and the Beta-to-Stable transition also
 confirmed automatic recovery after Steam replaced its startup wrapper.
 Gamescope remains the same 3.17.1 build.
+
+### Corrected package validation
+
+The first 0.3.2 package incorrectly used a host `/usr` path for the WebHelper
+launcher. Steam Runtime could not access it, even though the helper existed on
+the installed system. The corrected package uses the shared home runtime above.
+I tested its desktop installation from 0.3.1, full reboots on Stable and Beta,
+and the return to Stable and 0.3.1. The regression test also starts the wrapper
+inside an isolated root without the host helper path.

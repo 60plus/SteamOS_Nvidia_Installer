@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,11 +16,19 @@ class ManagerTests(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.patches = []
         for key, value in {'BASE': self.base, 'STATE': self.base / 'state', 'WRAPPER': self.base / 'steamwebhelper.sh',
-                           'STEAM': self.base / 'Steam', 'ARTIFACT': self.base / 'artifact'}.items():
+                           'STEAM': self.base / 'Steam', 'ARTIFACT': self.base / 'artifact',
+                           'RUNTIME': self.base / 'home-runtime'}.items():
             p = patch.object(m, key, value); p.start(); self.patches.append(p)
         m.STATE.mkdir(); (m.STATE / 'health').mkdir(mode=0o700)
         m.WRAPPER.write_bytes(m.ORIGINAL_WRAPPER)
         (self.base/'integration-version.json').write_text('{"version":"0.3.2"}')
+        m.ARTIFACT.mkdir()
+        binaries = {'steamwebhelper-nv-tfp-vk.so': b'library', 'nvtfp-helper': b'helper'}
+        for name, data in binaries.items():
+            (m.ARTIFACT / name).write_bytes(data)
+        (m.ARTIFACT / 'native-compositor-build.json').write_text(json.dumps({
+            'files': {name: hashlib.sha256(data).hexdigest() for name, data in binaries.items()}}))
+        (m.BASE / 'gpu-helper.sh').write_bytes((Path(__file__).parents[1] / 'scripts/gpu-helper.sh').read_bytes())
     def tearDown(self):
         for p in reversed(self.patches): p.stop()
         self.tmp.cleanup()
@@ -36,6 +45,44 @@ class ManagerTests(unittest.TestCase):
         m.WRAPPER.write_bytes(changed)
         with self.assertRaises(ValueError): m.ensure_wrapper()
         self.assertEqual(m.WRAPPER.read_bytes(), changed)
+    def test_released_host_path_wrapper_is_migrated(self):
+        stub = b'#!/bin/bash\nexec /usr/lib/steamos-nvidia/gpu-helper.sh "$@"\n'
+        old = stub + b'#' + b' ' * (84 - len(stub) - 2) + b'\n'
+        m.WRAPPER.write_bytes(old)
+        self.assertTrue(m.ensure_wrapper())
+        self.assertEqual(m.classify_wrapper(m.WRAPPER.read_bytes()), 'managed')
+        self.assertIn(b'$HOME/', m.WRAPPER.read_bytes())
+    def test_runtime_is_complete_before_wrapper_is_changed(self):
+        m.ensure_runtime()
+        self.assertEqual(m.WRAPPER.read_bytes(), m.ORIGINAL_WRAPPER)
+        self.assertEqual((m.RUNTIME / 'launch').read_bytes(), (m.BASE / 'gpu-helper.sh').read_bytes())
+        for name in ('nvtfp-helper', 'steamwebhelper-nv-tfp-vk.so'):
+            self.assertEqual((m.RUNTIME / name).read_bytes(), (m.ARTIFACT / name).read_bytes())
+        self.assertEqual((m.RUNTIME / 'launch').stat().st_mode & 0o777, 0o755)
+        self.assertEqual(m.RUNTIME.stat().st_mode & 0o777, 0o700)
+    def test_changed_runtime_copy_is_repaired_from_verified_source(self):
+        m.ensure_runtime()
+        (m.RUNTIME / 'nvtfp-helper').write_bytes(b'changed')
+        m.ensure_runtime()
+        self.assertEqual((m.RUNTIME / 'nvtfp-helper').read_bytes(), b'helper')
+    def test_unverified_payload_does_not_replace_runtime(self):
+        m.ensure_runtime()
+        (m.ARTIFACT / 'nvtfp-helper').write_bytes(b'bad root payload')
+        with self.assertRaises(ValueError):
+            m.ensure_runtime()
+        self.assertEqual((m.RUNTIME / 'nvtfp-helper').read_bytes(), b'helper')
+    def test_failed_preparation_restores_known_wrapper(self):
+        m.ensure_wrapper()
+        with patch.object(m, '_prepare_launch', side_effect=ValueError('bad payload')):
+            with self.assertRaises(ValueError):
+                m.prepare_launch()
+        self.assertEqual(m.WRAPPER.read_bytes(), m.ORIGINAL_WRAPPER)
+    def test_failed_preparation_leaves_unknown_wrapper_unchanged(self):
+        m.WRAPPER.write_bytes(b'future vendor wrapper')
+        with patch.object(m, '_prepare_launch', side_effect=ValueError('bad payload')):
+            with self.assertRaises(ValueError):
+                m.prepare_launch()
+        self.assertEqual(m.WRAPPER.read_bytes(), b'future vendor wrapper')
     def test_symlink_wrapper_is_rejected_without_touching_target(self):
         target = self.base / 'target'; target.write_bytes(m.ORIGINAL_WRAPPER)
         m.WRAPPER.unlink(); m.WRAPPER.symlink_to(target)
@@ -60,7 +107,7 @@ class ManagerTests(unittest.TestCase):
         clock=[0.0];pid=[100];reasons=[];reloads=[]
         def procs():return [{'pid':pid[0],'start':str(pid[0]),'parent':'50','type':'main','managed_session':True,'shim':False}]
         def reload(p):reloads.append(p['pid']);pid[0]+=1;return True
-        with patch.object(m,'verify_payload'),patch.object(m,'process_snapshot',side_effect=procs),patch.object(m,'browser_reload',side_effect=reload),patch.object(m,'report_problem',side_effect=reasons.append),patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),patch.object(m.time,'sleep',side_effect=lambda s:clock.__setitem__(0,clock[0]+s)):
+        with patch.object(m,'ensure_runtime'),patch.object(m,'process_snapshot',side_effect=procs),patch.object(m,'browser_reload',side_effect=reload),patch.object(m,'report_problem',side_effect=reasons.append),patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),patch.object(m.time,'sleep',side_effect=lambda s:clock.__setitem__(0,clock[0]+s)):
             m.watch()
         self.assertEqual(len(reloads),2)
         self.assertEqual(reasons,['browser-reload-limit'])
@@ -75,7 +122,7 @@ class ManagerTests(unittest.TestCase):
             else:
                 pid[0]+=1;hooked[0]=False;m.WRAPPER.write_bytes(m.ORIGINAL_WRAPPER)
             return {'pid':p,'gpu':5,'cpu':0,'gpu_fail':0,'updated':1}
-        with patch.object(m,'verify_payload'),patch.object(m,'process_snapshot',side_effect=procs),patch.object(m,'browser_reload',side_effect=reload),patch.object(m,'health_for',side_effect=health),patch.object(m,'report_problem',side_effect=reasons.append),patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),patch.object(m.time,'sleep',side_effect=lambda s:clock.__setitem__(0,clock[0]+s)):
+        with patch.object(m,'ensure_runtime'),patch.object(m,'process_snapshot',side_effect=procs),patch.object(m,'browser_reload',side_effect=reload),patch.object(m,'health_for',side_effect=health),patch.object(m,'report_problem',side_effect=reasons.append),patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),patch.object(m.time,'sleep',side_effect=lambda s:clock.__setitem__(0,clock[0]+s)):
             m.watch()
         self.assertEqual(len(repaired),3)
         self.assertEqual(reasons,[])

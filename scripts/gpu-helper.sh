@@ -7,7 +7,7 @@ fi
 for arg in "$@"; do
   if [[ "$arg" == --type=* ]]; then exec ./steamwebhelper "$@"; fi
 done
-base=/usr/lib/steamos-nvidia/native-compositor
+base="${BASH_SOURCE[0]%/*}"
 export NVTFP_SAVED_PRELOAD="${LD_PRELOAD-}"
 export NVTFP_NO_CPU=1 NVTFP_STATS=1
 export NVTFP_HEALTH_DIR="$HOME/.local/state/steamos-nvidia/native-compositor/health"

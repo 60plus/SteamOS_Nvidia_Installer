@@ -42,6 +42,12 @@ Gamescope remains at 3.17.1. See the
 [release notes](https://github.com/60plus/SteamOS_Nvidia_Installer/releases/tag/v0.3.2)
 and [native Steam GPU compositing](https://github.com/60plus/SteamOS_Nvidia_Installer/wiki/How-it-works#native-steam-gpu-compositing).
 
+The corrected 0.3.2 package fixes a Steam Runtime startup-path error in the first
+package. I verified a Desktop Installer Update from 0.3.1 and full reboots on
+Steam client Stable and Beta, then tested returning to Stable and 0.3.1. If you
+installed the withdrawn first package, return to 0.3.1 before updating again;
+see [recovery instructions](https://github.com/60plus/SteamOS_Nvidia_Installer/issues/32).
+
 ## The aim is to return to plain SteamOS
 
 This project addresses gaps in SteamOS support for NVIDIA. As Valve fixes those

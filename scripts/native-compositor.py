@@ -16,6 +16,7 @@ import time
 BASE = Path('/usr/lib/steamos-nvidia')
 ARTIFACT = BASE / 'native-compositor'
 HOME = Path.home()
+RUNTIME = HOME / '.local/share/steamos-nvidia/gpu'
 STEAM = HOME / '.local/share/Steam'
 WRAPPER = STEAM / 'steamrt64/steamwebhelper.sh'
 STATE = HOME / '.local/state/steamos-nvidia/native-compositor'
@@ -64,7 +65,7 @@ def save(name, data):
 
 
 def wrapper_bytes():
-    stub = b'#!/bin/bash\nexec /usr/lib/steamos-nvidia/gpu-helper.sh "$@"\n'
+    stub = b'#!/bin/bash\nexec "$HOME/.local/share/steamos-nvidia/gpu/launch" "$@"\n'
     assert len(stub) + 2 <= len(ORIGINAL_WRAPPER)
     return stub + b'#' + b' ' * (len(ORIGINAL_WRAPPER) - len(stub) - 2) + b'\n'
 
@@ -74,6 +75,10 @@ def classify_wrapper(data):
         return 'vendor'
     if data == wrapper_bytes():
         return 'managed'
+    old = b'#!/bin/bash\nexec /usr/lib/steamos-nvidia/gpu-helper.sh "$@"\n'
+    old += b'#' + b' ' * (len(ORIGINAL_WRAPPER) - len(old) - 2) + b'\n'
+    if data == old:
+        return 'managed-host-path'
     return 'unknown'
 
 
@@ -82,7 +87,7 @@ def ensure_wrapper():
     kind = classify_wrapper(data)
     if kind == 'unknown':
         raise ValueError('Unreviewed Steam wrapper; kept unchanged')
-    if kind == 'vendor':
+    if kind in ('vendor', 'managed-host-path'):
         if read_owned(WRAPPER, 16384)[0] != data:
             return False
         atomic(WRAPPER, wrapper_bytes(), mode)
@@ -95,10 +100,49 @@ def verify_payload():
     expected_names = {'steamwebhelper-nv-tfp-vk.so', 'nvtfp-helper'}
     if set(manifest['files']) != expected_names:
         raise ValueError('Incomplete native compositor artifact')
+    payload = {}
     for name, expected in manifest['files'].items():
         path = ARTIFACT / name
-        if path.is_symlink() or digest(path.read_bytes()) != expected:
+        data = path.read_bytes()
+        if path.is_symlink() or digest(data) != expected:
             raise ValueError('Native compositor checksum mismatch: ' + name)
+        payload[name] = data
+    helper = BASE / 'gpu-helper.sh'
+    if helper.is_symlink():
+        raise ValueError('Unexpected GPU helper symlink')
+    payload['launch'] = helper.read_bytes()
+    return payload
+
+
+def ensure_runtime():
+    # Host /usr is replaced inside pressure-vessel. /home is shared with the
+    # Steam container, including its spawned GPU helper and dynamic loader.
+    payload = verify_payload()
+    RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = RUNTIME.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise ValueError('Unexpected native GPU runtime directory')
+    RUNTIME.chmod(0o700)
+    for name in ('steamwebhelper-nv-tfp-vk.so', 'nvtfp-helper', 'launch'):
+        path = RUNTIME / name
+        mode = 0o644 if name.endswith('.so') else 0o755
+        try:
+            current, current_mode = read_owned(path)
+        except FileNotFoundError:
+            current, current_mode = None, None
+        if current != payload[name] or current_mode != mode:
+            atomic(path, payload[name], mode)
+    save('runtime.json', {'directory': str(RUNTIME),
+                          'files': {name: digest(data) for name, data in payload.items()}})
+
+
+def restore_vendor_wrapper():
+    try:
+        data, mode = read_owned(WRAPPER, 16384)
+    except FileNotFoundError:
+        return
+    if classify_wrapper(data) in ('managed', 'managed-host-path'):
+        atomic(WRAPPER, ORIGINAL_WRAPPER, mode)
 
 
 def process_snapshot():
@@ -117,7 +161,7 @@ def process_snapshot():
             fields = (p / 'stat').read_text().rsplit(')', 1)[1].split()
             found.append({'pid': int(p.name), 'start': fields[19], 'parent': parent, 'type': kind,
                           'managed_session': env.get(b'STEAMOS_NVIDIA_GPU_SESSION') == b'1',
-                          'shim': str(ARTIFACT / 'steamwebhelper-nv-tfp-vk.so') in maps,
+                          'shim': str(RUNTIME / 'steamwebhelper-nv-tfp-vk.so') in maps,
                           'xcomposite': b'-use_xcomposite_workaround' in args})
         except (OSError, ValueError, IndexError):
             continue
@@ -149,8 +193,8 @@ def health_for(pid):
         return None
 
 
-def prepare_launch():
-    verify_payload()
+def _prepare_launch():
+    ensure_runtime()
     spec = importlib.util.spec_from_file_location('legacy_ui_migration', BASE / 'legacy-ui-migration.py')
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
@@ -161,6 +205,16 @@ def prepare_launch():
         ensure_wrapper()
     except FileNotFoundError:
         pass  # Steam Runtime may not have been unpacked by the bootstrap yet.
+
+
+def prepare_launch():
+    try:
+        _prepare_launch()
+    except Exception:
+        # A failed preparation must not leave a known broken startup wrapper.
+        # The launcher can then start the vendor UI and report the GPU error.
+        restore_vendor_wrapper()
+        raise
 
 
 def report_problem(reason):
@@ -174,7 +228,7 @@ def watch():
         save('status.json', {'phase': 'inactive-release', 'updated': time.time()})
         return
     try:
-        verify_payload()
+        ensure_runtime()
     except Exception as error:
         report_problem(str(error))
         return

@@ -31,6 +31,22 @@ been validated. The transition described under [Where updates come from after
 repository, `60plus/steamos-nvidia-installer`, not to installations from another
 maintainer.
 
+## Corrected 0.3.2 and the withdrawn first package
+
+The current 0.3.2 package fixes the Steam startup path inside Steam Runtime.
+Versions 0.2.8 through 0.3.1 can update directly. The corrected desktop package
+was installed from 0.3.1 and booted successfully with Steam client Stable and
+Beta; returning to 0.3.1 was also checked after a full reboot.
+
+If you already installed the withdrawn first 0.3.2, return to 0.3.1 before
+checking for updates again. Its updater can report a replacement with the same
+version as already installed. For a black screen after the original package,
+follow [issue #32](https://github.com/60plus/SteamOS_Nvidia_Installer/issues/32),
+which contains the tested SSH recovery and a USB recovery procedure. The USB
+procedure has not yet had a complete physical-device recovery test. The recovery
+helper deliberately checks for the withdrawn package and is not a general
+rollback tool for every 0.3.2 build.
+
 ## Install an update
 
 1. Finish any pending SteamOS update and reboot first.
