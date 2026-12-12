@@ -10,7 +10,7 @@ Usage: sudo bash tools/build-complete.sh [OPTIONS] RECOVERY.img
   --driver SPEC   NVIDIA package version (default: the tested driver in
                   config/build-baselines.json; "latest" takes whatever Arch
                   ships today, which this project has not tested)
-  --keep-cuda     Keep compute libraries (default removes them)
+  --keep-cuda     Keep optional compute libraries (video driver libraries always stay)
   --help         Show this help
 Builds MangoApp, Gamescope, Remote Play and NVENC from pinned sources.
 Takes a clean SteamOS recovery image and needs at least 50 GiB free for work.

@@ -20,6 +20,13 @@ MANIFEST = Path('/etc/steamos-atomupd/manifest.json')
 CORE = ('nvidia-utils', 'nvidia-open-dkms', 'lib32-nvidia-utils')
 VERSION = re.compile(r'[0-9]+(?:\.[0-9]+)+-[0-9]+(?:\.[0-9]+)*')
 FIELDS = ('product', 'release', 'variant', 'arch', 'version', 'buildid')
+MIB = 1024**2
+GIB = 1024**3
+# The clone is deleted before repatch. Reserve the larger phase, not their sum.
+# The build image is bounded at 8 GiB, including packages, caches and DKMS output.
+DRIVER_WORKSPACE_BYTES = 8 * GIB
+HOME_FREE_MARGIN = GIB
+LARGE_ROOT_FREE_MARGIN = 2 * GIB
 
 
 def run(*args, capture=True):
@@ -169,6 +176,48 @@ def mark_ready():
         write_json(REQUEST / 'ready.json', {'ready': True})
 
 
+def required_home_space(rootfs_bytes, *, integration=False):
+    """Bound sequential phases, with 2 GiB spare for roots of 8 GiB or more."""
+    if not re.fullmatch(r'[0-9]+', rootfs_bytes):
+        raise ValueError('Cannot determine inactive root partition size')
+    size = int(rootfs_bytes)
+    if size < 2 * 1024**3:
+        raise ValueError('Inactive root partition is too small')
+    clone = ((size + MIB - 1) // MIB) * MIB
+    peak = clone if integration else max(clone, DRIVER_WORKSPACE_BYTES)
+    margin = LARGE_ROOT_FREE_MARGIN if size >= 8 * GIB else HOME_FREE_MARGIN
+    return peak + margin
+
+
+def require_home_space(required, operation):
+    available = shutil.disk_usage('/home').free
+    if available < required:
+        raise ValueError(f'Not enough free space on /home for {operation}: '
+                         f'available {available // MIB} MiB, need at least {required // MIB} MiB '
+                         '(includes a free-space reserve)')
+
+
+def check_home_space(rootfs_bytes=None, *, integration=False):
+    if rootfs_bytes is None:
+        rootfs_bytes = run('blockdev', '--getsize64', '/dev/disk/by-partsets/other/rootfs')
+    require_home_space(required_home_space(rootfs_bytes, integration=integration),
+                       'desktop update' if integration else 'driver preparation')
+
+
+def check_staging_space(rootfs_bytes):
+    # The mode comes from the validated root-owned transaction, not a UI hint.
+    request_config()
+    request = json.loads(private_read(REQUEST / 'request.json'))
+    check_home_space(rootfs_bytes, integration=bool(request.get('integration')))
+
+
+def build_workspace_size():
+    # Recheck after the clone has been removed, before allocating the build image.
+    # OS-update repatch also enters here without going through driver staging.
+    require_home_space(DRIVER_WORKSPACE_BYTES + HOME_FREE_MARGIN, 'driver rebuild')
+    return DRIVER_WORKSPACE_BYTES
+
+
 def install(version, integration=None):
     if REQUEST.exists():
         raise ValueError('A driver request already exists; reboot before retrying')
@@ -180,8 +229,7 @@ def install(version, integration=None):
         raise ValueError('Finish the pending SteamOS update and reboot first')
     if '# steamos-nvidia shared-update-hook v1' not in Path('/usr/lib/rauc/post-install.sh').read_text():
         raise ValueError('Shared NVIDIA update hook is required')
-    if shutil.disk_usage('/home').free < 12 * 1024**3:
-        raise ValueError('At least 12 GiB free on /home is required')
+    check_home_space(integration=bool(integration))
     build = manifest()
     config = (BASE / 'driver.conf').read_text() if integration else resolve(version, read_config(BASE / 'driver.conf'))
     private_dir(STATE)
@@ -272,9 +320,10 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     for name in ('plan', 'install'):
         sub.add_parser(name).add_argument('version')
-    for name in ('rollback', 'status', 'request-config', 'mark-ready'):
+    for name in ('rollback', 'status', 'request-config', 'mark-ready', 'build-workspace-size'):
         sub.add_parser(name)
     sub.add_parser('check-target').add_argument('root')
+    sub.add_parser('check-space').add_argument('rootfs_bytes')
     args = parser.parse_args()
     if args.command == 'plan':
         print(resolve(args.version, read_config(BASE / 'driver.conf')), end='')
@@ -286,6 +335,12 @@ def main():
         return
     if args.command == 'check-target':
         check_target(args.root)
+        return
+    if args.command == 'check-space':
+        check_staging_space(args.rootfs_bytes)
+        return
+    if args.command == 'build-workspace-size':
+        print(build_workspace_size())
         return
     if args.command == 'mark-ready':
         mark_ready()

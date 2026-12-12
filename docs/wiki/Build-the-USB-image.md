@@ -171,8 +171,9 @@ sudo ./steamos-nvidia-installer.sh --driver 610.57.04-1 --trim-cuda /path/to/rec
 `--driver latest` resolves whatever Arch ships on the day you build. That is a
 deliberate choice, not the default: the newest packaged driver has not been tested
 by this project and has carried regressions in the past. Choose a driver compatible
-with both your GPU and the image kernel. `--trim-cuda` removes CUDA, OpenCL and
-OptiX libraries; omit it if your applications need them.
+with both your GPU and the image kernel. `--trim-cuda` removes optional compute
+components such as OpenCL, NVVM and OptiX. CUDA driver API and video libraries
+remain available for streaming; omit the option if you need the compute components.
 
 ## Options
 
@@ -185,7 +186,7 @@ OptiX libraries; omit it if your applications need them.
 | `--remote-play-dir DIR` | Include the SDR receiver and decoder color correction. |
 | `--nvenc-dir DIR` | Include the 32-bit to 64-bit hardware-encoding bridge. |
 | `--workdir DIR` | Choose a reusable build cache. |
-| `--trim-cuda` | Reduce the driver payload by removing compute libraries. |
+| `--trim-cuda` | Remove optional compute components while retaining CUDA driver API, NVENC and NVDEC libraries. |
 | `--xpadneo` | Add the optional Xbox Bluetooth driver. |
 | `--no-xpadneo` | Use built-in controller support, the default. |
 | `--xpadneo-version TAG` | Select an exact xpadneo tag; default `v0.10.4`. |
@@ -435,19 +436,20 @@ Play directions. Successful compilation alone does not verify those functions.
 
 ## CUDA trimming and Remote Play
 
-`--trim-cuda` filters CUDA, OpenCL, NVVM and OptiX paths from the main builder's
-payload list. It is not a switch to disable Remote Play or NVENC. However, the
-project's 64-bit NVENC helper dynamically loads `libcuda.so.1`, so removing that
-runtime library can prevent hardware encoding. A normal loader dependency check
-does not cover all libraries loaded dynamically at runtime.
+`--trim-cuda` removes optional OpenCL, NVVM, OptiX, CUDA debugger and MPS
+components. It preserves `libcuda`, `libnvidia-encode` and `libnvcuvid`, including
+their versioned files and symlinks in both library directories. The CUDA driver
+API is needed by the project's NVENC helper and VA-API receiver; it is not the
+full CUDA Toolkit. Use `--keep-cuda` with the complete builder, or omit
+`--trim-cuda` with the base builder, to retain the optional compute components.
 
-Inspection of the complete test image confirmed that matching `libcuda`,
-`libnvidia-encode` and `libnvcuvid` libraries are present despite trimming being
-requested. Do not interpret the flag as proof that the final image contains no
-CUDA runtime, or assume every streaming implementation works without it.
-Use `--keep-cuda` with the complete builder, or omit `--trim-cuda` with the base
-builder, when retaining compute libraries. Validate both Remote Play directions
-after installation and OS updates.
+Image builds and OS repair use the same file-list filter. Package directory
+entries are excluded so rsync cannot import unlisted build tools or trimmed
+libraries through a parent directory. Required parent directories are created
+when copying the listed files. Dependency validation explicitly checks the video
+libraries with both target loaders because they are loaded dynamically by the
+streaming helpers. This does not exercise the GPU; validate both Remote Play
+directions after installation and OS updates.
 
 ## Building the native Steam GPU compositor
 

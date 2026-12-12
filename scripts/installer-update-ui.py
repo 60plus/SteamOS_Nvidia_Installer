@@ -136,7 +136,7 @@ def main():
                 '\nSource: ' + release['source'] +
                 ('\nRelease page: ' + release['page'] if release.get('page') else '') +
                 '\n\n' + summarise(release['notes']) +
-                '\n\nPreparation replaces the inactive OS slot and needs about 17 GiB free on /home. '
+                '\n\nPreparation replaces the inactive OS slot. Free /home space required: 6 GiB for a 5 GiB root slot, 10 GiB for an 8 GiB slot, or the slot size + 2 GiB for larger slots. '
                 'Finish pending OS updates and reboot first. The operation may look paused; please wait.')
         action, tag, sha = 'install', release['tag'], release['manifest_sha256']
     else:

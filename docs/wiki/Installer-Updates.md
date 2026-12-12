@@ -33,7 +33,8 @@ maintainer.
 
 ## Corrected 0.3.2 and the withdrawn first package
 
-The current 0.3.2 package fixes the Steam startup path inside Steam Runtime.
+The corrected 0.3.2 package fixed the Steam startup path inside Steam Runtime.
+That correction is retained in 0.3.3.
 Versions 0.2.8 through 0.3.1 can update directly. The corrected desktop package
 was installed from 0.3.1 and booted successfully with Steam client Stable and
 Beta; returning to 0.3.1 was also checked after a full reboot.
@@ -60,7 +61,14 @@ rollback tool for every 0.3.2 build.
 6. After success, choose **Restart** or **Later**. The new version takes effect
    after restarting. Check a game, audio, your controller and sleep/resume.
 
-Preparation normally needs about 17 GiB free on /home. It replaces the inactive
+Preparation needs the inactive root partition size plus a reserve on `/home`:
+**6 GiB** for a 5 GiB root, or **10 GiB** for an 8 GiB root. The reserve is 1 GiB
+for roots smaller than 8 GiB and 2 GiB for roots of 8 GiB or more. The driver is
+retained, so this path does not allocate a driver build workspace. Space is checked
+before the transaction and again before cloning. Older installed updater versions
+may still enforce their previous higher threshold when first installing this change.
+
+Preparation replaces the inactive
 OS slot, including any earlier system stored there. The running slot is retained.
 An update does not require writing another USB installer.
 
@@ -101,7 +109,7 @@ before you update.
 
 ## Updating from an older installer
 
-For the current 0.3.2 release, installed tools 0.2.2 or newer can update directly
+For the current 0.3.3 release, installed tools 0.2.2 or newer can update directly
 through the update window, subject to the SteamOS checks below. Tools from 0.1.9 to
 0.2.1 still check the previous repository, whose latest release is 0.2.2: install
 0.2.2 first, which moves the update channel here, and the current release is offered after that.
@@ -110,7 +118,7 @@ extra steps; the sequence below avoids skipped files. Future changes to the
 package format or file list may need a different sequence, described in that
 release's instructions.
 
-In particular, **0.2.8, 0.2.9, 0.3.0 and 0.3.1 can update directly to 0.3.2**.
+In particular, **0.2.8, 0.2.9, 0.3.0, 0.3.1 and 0.3.2 can update directly to 0.3.3**.
 No intermediate release is needed. The package retains the existing 21-file
 archive contract and embeds the GPU compositor in the signed support script.
 The existing updater installs the payload and recreates its services through

@@ -62,7 +62,7 @@
 #   --no-hold-updates  Stock update behaviour - DANGER: an OS update boots an
 #                      unpatched system (A/B fallback saves you, driver lost).
 #   --no-installer     Skip step 4 (produce a plain bootable patched OS).
-#   --trim-cuda        Drop CUDA/OpenCL/NVVM/OptiX libs (~350 MB smaller).
+#   --trim-cuda        Drop optional compute libs; keep CUDA/NVENC/NVDEC for video.
 #   --skip-sigcheck    Disable pacman signature checks in the build chroot.
 #   --preflight        Run every host-side check and exit without building.
 #   --workdir DIR      Build dir (~3 GB; default: alongside the output).
@@ -708,12 +708,7 @@ for pkg in "${NEW_PKGS[@]}"; do
   in_chroot "pacman -Qlq $pkg" >> "$FILELIST"
 done
 
-if [[ $TRIM_CUDA -eq 1 ]]; then
-  log "Trimming CUDA/OpenCL/NVVM/OptiX libraries"
-  grep -Ev 'libcuda|libcudadebugger|libnvidia-nvvm|libnvidia-opencl|libnvoptix|nvidia-cuda-mps|OpenCL' \
-    "$FILELIST" > "$FILELIST.trim" && mv "$FILELIST.trim" "$FILELIST"
-fi
-sed 's|^/||' "$FILELIST" > "$FILELIST.rel"
+pc_payload_filelist "$FILELIST" "$TRIM_CUDA" > "$FILELIST.rel" || die "Invalid driver payload list"
 
 # Space check: pacman -Qlq lists directories too - size only files/symlinks.
 PAYLOAD_MB="$(set +o pipefail; cd "$MERGED" && while IFS= read -r p; do
@@ -868,14 +863,8 @@ ACTIVE_ID="$(pc_active_root_id)" || die "Cannot identify the active root block d
 TARGET_ID="$(lsblk -dn -o MAJ:MIN "$ROOTDEV")"
 [[ -n "$ACTIVE_ID" && -n "$TARGET_ID" && "$ACTIVE_ID" != "$TARGET_ID" ]] \
   || die "Cannot verify that the target is an inactive rootfs"
-pc_require_space /home 9216 || die "Not enough build space on /home"
 NEWROOT="$(mktemp -d /tmp/repatch-root.XXXXXX)"
-# SteamOS /home is ext4 with casefold enabled, which overlayfs rejects as an
-# upperdir - so the build workspace lives inside a plain ext4 loopback image
-# on /home (space for the build, no casefold).
-WORKIMG="$(mktemp /home/.steamos-nvidia-work.XXXXXX.img)"
-WORK="$(mktemp -d /tmp/repatch-work.XXXXXX)"
-UPPER="$WORK/upper"; OVLWORK="$WORK/ovlwork"; MERGED="$WORK/merged"
+WORKIMG=""; WORK=""; MERGED=""
 
 cleanup() {
   set +e
@@ -886,20 +875,21 @@ cleanup() {
     btrfs filesystem sync "$NEWROOT"
     [[ $WAS_RO -eq 0 ]] || btrfs property set "$NEWROOT" ro true
   fi
-  for m in "$MERGED"/dev/pts "$MERGED"/dev "$MERGED"/sys "$MERGED"/proc "$MERGED" \
-           "$NEWROOT"/efi "$NEWROOT"/dev/pts "$NEWROOT"/dev "$NEWROOT"/sys "$NEWROOT"/proc "$NEWROOT" \
-           "$WORK"; do
+  # Integration-only paths never allocate a build workspace. Empty MERGED must
+  # not turn these paths into the running system's /dev, /sys or /proc.
+  local mounts=("$NEWROOT/efi" "$NEWROOT/dev/pts" "$NEWROOT/dev" "$NEWROOT/sys" "$NEWROOT/proc" "$NEWROOT")
+  if [[ -n "$MERGED" ]]; then
+    mounts=("$MERGED/dev/pts" "$MERGED/dev" "$MERGED/sys" "$MERGED/proc" "$MERGED" "${mounts[@]}")
+  fi
+  [[ -z "$WORK" ]] || mounts+=("$WORK")
+  for m in "${mounts[@]}"; do
     mountpoint -q "$m" 2>/dev/null && { umount -R "$m" 2>/dev/null || umount -Rl "$m" 2>/dev/null; }
   done
-  rmdir "$NEWROOT" "$WORK" 2>/dev/null
-  rm -f "$WORKIMG"
+  rmdir "$NEWROOT" 2>/dev/null
+  [[ -z "$WORK" ]] || rmdir "$WORK" 2>/dev/null
+  [[ -z "$WORKIMG" ]] || rm -f "$WORKIMG"
 }
 trap cleanup EXIT
-
-truncate -s 8G "$WORKIMG"
-mkfs.ext4 -q -F "$WORKIMG"
-mount -o loop "$WORKIMG" "$WORK"
-mkdir -p "$UPPER" "$OVLWORK" "$MERGED"
 
 log "Mounting $ROOTDEV"
 mount -o compress-force=zstd:3 "$ROOTDEV" "$NEWROOT"
@@ -946,6 +936,18 @@ if pc_slot_complete "$NEWROOT" "$KVER" "$FINGERPRINT" "$DRIVER_VERSION" "$EXPECT
   exit 0
 fi
 rm -f "$NEWROOT/usr/lib/steamos-nvidia/complete"
+
+# Only a real driver rebuild needs this workspace. SteamOS /home has casefold,
+# which OverlayFS rejects as an upperdir, so use a bounded plain ext4 image.
+WORK_BYTES="$(/usr/bin/python3 -I /usr/lib/steamos-nvidia/driver-change.py build-workspace-size)" \
+  || die "Not enough build space on /home"
+WORKIMG="$(mktemp /home/.steamos-nvidia-work.XXXXXX.img)"
+WORK="$(mktemp -d /tmp/repatch-work.XXXXXX)"
+UPPER="$WORK/upper"; OVLWORK="$WORK/ovlwork"; MERGED="$WORK/merged"
+truncate -s "$WORK_BYTES" "$WORKIMG"
+mkfs.ext4 -q -F "$WORKIMG"
+mount -o loop "$WORKIMG" "$WORK"
+mkdir -p "$UPPER" "$OVLWORK" "$MERGED"
 
 
 PACDB="$NEWROOT/usr/lib/holo/pacmandb/local"
@@ -1038,12 +1040,7 @@ log "Payload: ${NEW_PKGS[*]}"
 
 : > "$WORK/files.txt"
 for pkg in "${NEW_PKGS[@]}"; do in_chroot "pacman -Qlq $pkg" >> "$WORK/files.txt"; done
-if [[ $TRIM_CUDA -eq 1 ]]; then
-  grep -Ev 'libcuda|libcudadebugger|libnvidia-nvvm|libnvidia-opencl|libnvoptix|nvidia-cuda-mps|OpenCL' \
-    "$WORK/files.txt" > "$WORK/files.trim"
-  mv "$WORK/files.trim" "$WORK/files.txt"
-fi
-sed 's|^/||' "$WORK/files.txt" > "$WORK/files.rel"
+pc_payload_filelist "$WORK/files.txt" "$TRIM_CUDA" > "$WORK/files.rel" || die "Invalid driver payload list"
 pc_require_space /home 1024 || die "Build consumed the remaining space on /home"
 PAYLOAD_KB="$(du -sk "$UPPER/usr/lib/modules/$KVER/updates" | cut -f1)"
 while IFS= read -r f; do

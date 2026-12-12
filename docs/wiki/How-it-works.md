@@ -29,9 +29,12 @@ The builder uses an isolated build root to compile NVIDIA's open kernel modules
 against that kernel. It copies the required userspace libraries into the image,
 checks them with the target's loaders and generates the boot files. The 32-bit
 checks are for 32-bit games and their runtime dependencies on a 64-bit OS.
-`--trim-cuda` removes compute libraries; it does not switch the OS to another
-architecture. Package caches speed up repeated builds, but cached output still
-has to match the selected inputs.
+`--trim-cuda` removes optional compute components while retaining the CUDA driver
+API, NVENC and NVDEC libraries used by streaming. It does not switch the OS to
+another architecture. Both initial builds and OS repair copy only explicitly
+listed package files, excluding directory entries that could pull in build tools.
+Package caches speed up repeated builds, but cached output still has to match
+the selected inputs.
 
 The build adds installation shortcuts and records image provenance. The source
 image is retained. A successful shell syntax check is not proof that an image

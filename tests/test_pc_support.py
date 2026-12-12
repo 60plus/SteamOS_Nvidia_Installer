@@ -108,7 +108,7 @@ class Scripts(unittest.TestCase):
         self.assertIn('pc_install_xpadneo "$NEWROOT"', REPATCH)
         self.assertIn('"$XPADNEO_SHA256"', REPATCH)
         self.assertIn("steamos-nvidia-diagnostics", REPATCH)
-        self.assertIn('[[ $TRIM_CUDA -eq 1 ]]', REPATCH)
+        self.assertIn('pc_payload_filelist "$WORK/files.txt" "$TRIM_CUDA"', REPATCH)
 
     def test_completion_is_checked_after_grub(self):
         self.assertLess(REPATCH.index('chroot "$NEWROOT" update-grub'),
@@ -657,8 +657,27 @@ pc_write_userspace_report "$1"
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('/usr/lib32/ld-linux.so.2 --list /usr/lib32/libEGL_nvidia.so.0', result.stdout)
             self.assertIn('/usr/lib/ld-linux-x86-64.so.2 --list /usr/lib/libGLX_nvidia.so.0', result.stdout)
-            self.assertEqual(result.stdout.count('/usr/bin/env -i LC_ALL=C'), 5)
+            self.assertEqual(result.stdout.count('/usr/bin/env -i LC_ALL=C'), 11)
+            for bits, directory in ((64, '/usr/lib'), (32, '/usr/lib32')):
+                for library in ('libcuda.so.1', 'libnvidia-encode.so.1', 'libnvcuvid.so.1'):
+                    self.assertIn(f'Checking {bits}-bit {directory}/{library}', result.stdout)
             self.assertIn('Result: 0', result.stdout)
+
+    def test_missing_dynamically_loaded_video_library_fails(self):
+        for directory in ('/usr/lib', '/usr/lib32'):
+            for library in ('libcuda.so.1', 'libnvidia-encode.so.1', 'libnvcuvid.so.1'):
+                with self.subTest(directory=directory, library=library), tempfile.TemporaryDirectory() as tmp:
+                    result = shell('''source lib/pc-support.sh
+missing="$2"
+chroot() {
+  if [[ ${*: -1} == "$missing" ]]; then echo 'video library missing' >&2; return 1; fi
+  echo 'dependencies resolved'
+}
+pc_write_userspace_report "$1"
+''', tmp, directory + '/' + library)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('video library missing', result.stdout)
+                    self.assertIn('Result: 1', result.stdout)
 
     def test_check_precedes_completion_and_uses_final_root(self):
         self.assertLess(REPATCH.index('pc_write_userspace_report "$NEWROOT"'), REPATCH.rindex('pc_write_complete "$NEWROOT"'))

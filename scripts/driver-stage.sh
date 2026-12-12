@@ -38,7 +38,8 @@ for part in rootfs var efi; do
 done
 bytes=$(blockdev --getsize64 "$target_dev")
 [[ $bytes =~ ^[0-9]+$ && $bytes -ge 2147483648 ]] || exit 1
-pc_require_space /home "$((bytes / 1048576 + 12288))"
+# Recheck immediately before staging using the same policy as the early check.
+/usr/bin/python3 -I /usr/lib/steamos-nvidia/driver-change.py check-space "$bytes"
 # Mask RAUC activation during this operation. Never remove a pre-existing mask.
 [[ $(systemctl show rauc.service -p UnitFileState --value) != masked* ]] || exit 1
 [[ $(busctl get-property de.pengutronix.rauc / de.pengutronix.rauc.Installer Operation) == 's "idle"' ]] || exit 1

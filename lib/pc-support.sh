@@ -10,6 +10,31 @@ pc_require_space() {
   }
 }
 
+# pacman -Qlq includes directory entries ending in '/'. With --files-from,
+# rsync copies their immediate children too, including unlisted build tools.
+# Keep only explicit files/symlinks; rsync creates their parent directories.
+pc_payload_filelist() {
+  local input="$1" trim="$2"
+  [[ $trim == 0 || $trim == 1 ]] || return 1
+  awk -v trim="$trim" '
+    /\/$/ || $0 == "" {next}
+    {
+      sub(/^\//, "")
+      if ($0 ~ /^\// || $0 ~ /(^|\/)\.\.?($|\/)/) {
+        print "Invalid path in driver payload list" > "/dev/stderr"
+        exit 1
+      }
+      name=$0
+      sub(/^.*\//, "", name)
+      # libcuda is a driver API used by NVENC and VA-API, not just compute.
+      # Retain it, NVENC/NVDEC and their symlinks in both library directories.
+      if (trim && (name ~ /^(libcudadebugger|libnvidia-nvvm|libnvidia-opencl|libnvoptix|libOpenCL)\.so($|\.)/ ||
+                   name ~ /^nvidia-cuda-mps($|-)/ || $0 ~ /(^|\/)OpenCL(\/|$)/)) next
+      if (!seen[$0]++) print
+    }
+  ' "$input"
+}
+
 # The caller must have validated and disabled the inactive update slot.
 # A small rootfs can have unused space stranded in metadata block groups.
 pc_recover_update_space() {
@@ -455,7 +480,9 @@ pc_check_userspace() {
       loader=/usr/lib32/ld-linux.so.2
       directory=/usr/lib32
     fi
-    for library in libGLX_nvidia.so.0 libEGL_nvidia.so.0; do
+    # CUDA/NVENC/NVDEC are loaded with dlopen by the streaming helpers, so
+    # checking only the helpers ELF dependencies would miss a trimmed library.
+    for library in libGLX_nvidia.so.0 libEGL_nvidia.so.0 libcuda.so.1 libnvidia-encode.so.1 libnvcuvid.so.1; do
       printf '\nChecking %s-bit %s/%s\n' "$bits" "$directory" "$library"
       if output="$(chroot "$root" /usr/bin/env -i LC_ALL=C "$loader" --list "$directory/$library" 2>&1)"; then
         printf '%s\n' "$output"

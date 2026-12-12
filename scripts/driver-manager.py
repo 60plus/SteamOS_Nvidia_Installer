@@ -193,7 +193,7 @@ def main():
             raise ValueError('Invalid selection.')
         module.resolve(version, module.read_config(module.BASE / 'driver.conf'))
         action = 'install'
-    text = ('Prepare ' + version + '?\nRequires about 17 GiB free on /home and replaces the inactive OS slot. '
+    text = ('Prepare ' + version + '?\nRequires 9 GiB free on /home for a 5 GiB root slot, 10 GiB for an 8 GiB slot, or the slot size + 2 GiB for larger slots. Replaces the inactive OS slot. '
             'Finish pending OS updates first. Preparation may appear paused while downloading or compiling. Please wait and keep the PC on until it finishes.' if action == 'install'
             else 'Select the previous system? The tool checks whether it is still available before changing the boot selection.')
     if dialog('--question', text, '--ok-label', 'Continue', '--cancel-label', 'Cancel').returncode:
