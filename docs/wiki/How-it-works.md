@@ -560,11 +560,11 @@ for defaults, space requirements and the current validation scope.
 
 ## Native Steam GPU compositing
 
-Installer 0.3.2 uses Steam's original notification, Main Menu and Quick Access
+Since 0.3.2, the installer has used Steam's original notification, Main Menu and Quick Access
 windows. A scoped GLX shim and an EGL helper copy the window pixmaps on the GPU.
 The implementation is based on the community
-[steam-nvtfp project](https://github.com/alessandrorebosio/steam-nvtfp), pinned to
-`ec0bc2c6665f3b34d5ffe8150102463219050130`. This is not an official Valve fix.
+[steam-nvtfp project](https://github.com/alessandrorebosio/steam-nvtfp). Version 0.3.4 uses v0.1.0 at
+`7d6e438a994cd4da7b22187ff50582f0e5303367`. This is not an official Valve fix.
 
 Only the main Steam WebHelper process loads the shim. It restores the prior
 preload environment before spawning children, and the hooks also check the
@@ -582,8 +582,17 @@ The known wrapper from the withdrawn first 0.3.2 package is migrated automatical
 If preparation fails, a known managed wrapper is restored to the vendor startup
 file so the normal Steam launcher can still run.
 
-The Game Mode launcher enables GPU compositing and disables Steam's XComposite
-workaround. A user service verifies the shipped binaries and maintains the
+In 0.3.4 the Game Mode launcher uses both `-cef-force-gpu` and
+`-cef-disable-xcomposite-workaround`. When the main WebHelper binds the same
+GLX context and window on a second X connection but presents on the original
+connection, the shim restores the binding to the window's connection after
+that frame. This lets the buffer follow the window when its size changes.
+
+After two failed launches with the same configuration, Steam starts without
+the GPU workaround. A different browser build or integration can retry.
+See the [startup recovery instructions](../issue-34-hardening.md#steam-startup-fallback).
+
+A user service verifies the shipped binaries and maintains the
 known WebHelper startup wrapper. Steam verification can replace that wrapper;
 the service restores it and reloads WebHelper if the new browser missed the
 preload. Reload attempts are bounded, and a healthy GPU session resets the

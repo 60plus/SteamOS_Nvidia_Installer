@@ -349,7 +349,7 @@ import hashlib,json,sys
 from pathlib import Path
 root=Path(sys.argv[1])
 manifest=json.loads((root/'native-compositor-build.json').read_text())
-assert manifest['commit']=='ec0bc2c6665f3b34d5ffe8150102463219050130'
+assert manifest['commit']=='7d6e438a994cd4da7b22187ff50582f0e5303367'
 assert set(manifest['files'])=={'steamwebhelper-nv-tfp-vk.so','nvtfp-helper'}
 for name,expected in manifest['files'].items():
     assert hashlib.sha256((root/name).read_bytes()).hexdigest()==expected,name
@@ -440,8 +440,12 @@ pc_write_addon_manifest() {
   fi
   if [[ -f "$root/usr/lib/steamos-nvidia/install-authorized" ]]; then
     (cd "$root" && sha256sum usr/lib/steamos-nvidia/install-authorized \
-      usr/lib/steamos-nvidia/installer/repair_device.sh etc/sudoers.d/zz-steamos-installer) \
+      usr/lib/steamos-nvidia/installer/repair_device.sh) \
       >> "$root/usr/lib/steamos-nvidia/addons.sha256" || return 1
+    if [[ -f "$root/etc/sudoers.d/zz-steamos-installer" ]]; then
+      (cd "$root" && sha256sum etc/sudoers.d/zz-steamos-installer) \
+        >> "$root/usr/lib/steamos-nvidia/addons.sha256" || return 1
+    fi
     if [[ -f "$root/usr/lib/steamos-nvidia/installer/steamos-branch" ]]; then
       (cd "$root" && sha256sum usr/lib/steamos-nvidia/installer/steamos-branch) \
         >> "$root/usr/lib/steamos-nvidia/addons.sha256" || return 1
@@ -570,12 +574,106 @@ pc_download_package() {
   pc_download "$1" "$2" "$fallback"
 }
 
+# A checksum obtained from the same unauthenticated download is not a replacement
+# for the packager signature. A missing key or signature must stop installation.
+pc_download_package_signature() {
+  local fallback
+  fallback="$(pc_package_fallback "$1")" || fallback=""
+  [[ -z "$fallback" ]] || fallback+='.sig'
+  pc_download "$1.sig" "$2.sig" "$fallback"
+}
+
+pc_local_package_config() {
+  local source="$1" destination="$2" policy="${3:-required}"
+  [[ "$policy" == required || "$policy" == disabled ]] || return 1
+  cp -- "$source" "$destination" || return 1
+  # Append after all includes so a frozen image's Optional setting cannot win.
+  if [[ "$policy" == required ]]; then
+    printf '\n[options]\nLocalFileSigLevel = Required TrustedOnly\n' >> "$destination"
+  else
+    printf '\n[options]\nLocalFileSigLevel = Never\n' >> "$destination"
+  fi
+}
+
 pc_active_root_id() {
   local source
   source="$(findmnt -rn -o SOURCE /)" || return 1
   source="${source%%\[*}"
   [[ "$source" == /dev/* ]] || return 1
   lsblk -dn -o MAJ:MIN "$source"
+}
+
+# Call under update.lock for driver-root, or repatch.lock for repatch images.
+pc_cleanup_work_images() {
+  python3 -I - "$1" <<'WORK_IMAGE_CLEANUP'
+import errno, fcntl, json, os, pathlib, re, stat, subprocess, sys
+
+def in_use():
+    value = json.loads(subprocess.check_output(
+        ['losetup', '--list', '--json', '--output', 'BACK-MAJ:MIN,BACK-INO'],
+        text=True, timeout=15))
+    used = set()
+    for loop in value['loopdevices']:
+        major, minor = map(int, loop['back-maj:min'].split(':'))
+        used.add((os.makedev(major, minor), int(loop['back-ino'])))
+    # Children may still be reading an image after the operation was killed,
+    # including before it was attached to a loop device.
+    for process in pathlib.Path('/proc').glob('[0-9]*'):
+        try:
+            for fd in (process / 'fd').iterdir():
+                try:
+                    info = fd.stat()
+                    used.add((info.st_dev, info.st_ino))
+                except OSError as error:
+                    if error.errno not in (errno.ENOENT, errno.ESRCH):
+                        raise
+        except FileNotFoundError:
+            pass
+    return used
+
+def clean(directory, kind, used):
+    prefixes = {'driver-root': '.steamos-driver-root.', 'repatch': '.steamos-nvidia-work.'}
+    pattern = re.compile(re.escape(prefixes[kind]) + r'[a-zA-Z0-9]{6}\.img')
+    parent = directory.lstat()
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022:
+        raise ValueError('Workspace parent is not a protected directory')
+    removed = []
+    for path in directory.iterdir():
+        if not pattern.fullmatch(path.name):
+            continue
+        fd = None
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            info = os.fstat(fd)
+            identity = (info.st_dev, info.st_ino)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
+                    or identity in used):
+                continue
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            current = path.lstat()
+            if (current.st_dev, current.st_ino) != identity:
+                continue
+            path.unlink()
+            removed.append(path.name)
+        except OSError as error:
+            if error.errno not in (errno.ENOENT, errno.ELOOP, errno.EAGAIN):
+                raise
+        finally:
+            if fd is not None:
+                os.close(fd)
+    return removed
+
+if __name__ == '__main__':
+    try:
+        if os.geteuid() != 0:
+            raise ValueError('Root is required for workspace inspection')
+        for name in clean(pathlib.Path('/home'), sys.argv[1], in_use()):
+            print('Removed unused interrupted workspace: /home/' + name)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        # Incomplete evidence is never permission to delete. The regular space
+        # check still refuses the operation if the remaining space is too low.
+        print('Workspace cleanup skipped: ' + str(error), file=sys.stderr)
+WORK_IMAGE_CLEANUP
 }
 
 # Explicit opt-in for experimental images; default builds retain Valve's channel.
@@ -719,6 +817,28 @@ pc_preserve_update_command() {
 # Only this fixed, root-owned entry point can run without a password.
 pc_install_installer_permissions() {
   local root="$1" dest="$1/usr/lib/steamos-nvidia" old="$1/etc/sudoers.d/zz-deck-nopasswd"
+  local context="${2:-installed}" rule="$1/etc/sudoers.d/zz-steamos-installer"
+  local manifest="$dest/addons.sha256" filtered
+  [[ "$context" == recovery || "$context" == installed ]] || return 1
+  if [[ "$context" == installed ]]; then
+    # Installed slots never need the passwordless destructive installer entry.
+    # The privileged helper also validates the live recovery layout, including
+    # during the first boot of a root copied from an older recovery image.
+    rm -f -- "$rule" || return 1
+    # A first OS update inherits the recovery manifest. Drop only the entry
+    # for the rule deliberately removed above; keep all other shipped hashes
+    # unchanged so a corrupt or missing payload still fails validation.
+    if [[ -f "$manifest" ]]; then
+      filtered=$(mktemp "$dest/.addons.sha256.XXXXXX") || return 1
+      if ! sed -E '/^[[:xdigit:]]{64} [ *]etc\/sudoers[.]d\/zz-steamos-installer$/d' "$manifest" > "$filtered" ||
+         ! chmod --reference="$manifest" "$filtered" ||
+         ! chown --reference="$manifest" "$filtered" ||
+         ! mv -f -- "$filtered" "$manifest"; then
+        rm -f -- "$filtered"
+        return 1
+      fi
+    fi
+  fi
   [[ -f "$dest/installer/repair_device.sh" ]] || return 0
   grep -Fxq 'VENDORED_BIOS_UPDATE=/usr/lib/steamos-nvidia/installer/no-vendored-bios' "$dest/installer/repair_device.sh" || return 1
   grep -Fxq 'VENDORED_CONTROLLER_UPDATE=/usr/lib/steamos-nvidia/installer/no-vendored-controller' "$dest/installer/repair_device.sh" || return 1
@@ -730,10 +850,13 @@ test "$#" -eq 3 || exit 2
 exec /usr/bin/python3 -I /usr/lib/steamos-nvidia/install-target.py "$1" --execute "$2" "$3"
 AUTHORIZED
   chmod 755 "$dest/install-authorized"
-  printf '%s\n' 'deck ALL=(root) NOPASSWD: NOSETENV: /usr/lib/steamos-nvidia/install-authorized' > "$root/etc/sudoers.d/zz-steamos-installer"
-  chmod 440 "$root/etc/sudoers.d/zz-steamos-installer"
-  chown -R 0:0 "$dest/installer" "$dest/install-authorized" "$root/etc/sudoers.d/zz-steamos-installer"
-  chroot "$root" /usr/sbin/visudo -cf /etc/sudoers.d/zz-steamos-installer || return 1
+  chown -R 0:0 "$dest/installer" "$dest/install-authorized"
+  if [[ "$context" == recovery ]]; then
+    printf '%s\n' 'deck ALL=(root) NOPASSWD: NOSETENV: /usr/lib/steamos-nvidia/install-authorized' > "$rule"
+    chmod 440 "$rule"
+    chown 0:0 "$rule"
+    chroot "$root" /usr/sbin/visudo -cf /etc/sudoers.d/zz-steamos-installer || return 1
+  fi
   if [[ -f "$old" ]]; then
     if [[ $(cat "$old") == 'deck ALL=(ALL) NOPASSWD: ALL' ]]; then
       rm -f "$old"

@@ -29,7 +29,7 @@ pc_install_bundled_native_compositor() {
         raise ValueError('A native compositor artifact is required')
     native_compositor_dir = Path(native_compositor_dir)
     metadata = json.loads((native_compositor_dir / 'native-compositor-build.json').read_text())
-    if metadata['commit'] != 'ec0bc2c6665f3b34d5ffe8150102463219050130':
+    if metadata['commit'] != '7d6e438a994cd4da7b22187ff50582f0e5303367':
         raise ValueError('Unreviewed native compositor source')
     if set(metadata['files']) != {'steamwebhelper-nv-tfp-vk.so', 'nvtfp-helper'}:
         raise ValueError('Incomplete native compositor artifact')

@@ -77,6 +77,11 @@
 
 set -euo pipefail
 
+# System payloads must be readable by the desktop account even when the caller
+# protects its private build directory with a restrictive umask. Explicit modes
+# still protect temporary files and privileged configuration.
+umask 022
+
 # ---------------------------------------------------------------- helpers
 log()  { printf '\e[1;35m[nvidia-usb]\e[0m %s\n' "$*"; }
 warn() { printf '\e[1;33m[warn]\e[0m %s\n' "$*" >&2; }
@@ -451,6 +456,10 @@ fetch_pins() {
       pc_download_package "${PKG_URL_ARR[$i]}" "$WORKDIR/pkgs/$f" \
         || die "Could not download pinned package $f; no alternate version will be selected"
     fi
+    if [[ $SKIP_SIG -eq 0 && ! -s "$WORKDIR/pkgs/$f.sig" ]]; then
+      pc_download_package_signature "${PKG_URL_ARR[$i]}" "$WORKDIR/pkgs/$f" \
+        || die "Could not download signature for $f; refusing an unsigned driver package"
+    fi
   done
   FETCHED=${#PKG_FILES[@]}
 }
@@ -609,12 +618,17 @@ if [[ $SKIP_SIG -eq 0 && ! -d "$MERGED/etc/pacman.d/gnupg/private-keys-v1.d" ]];
   in_chroot "pacman-key --init && pacman-key --populate" \
     || die "Keyring init failed - rerun with --skip-sigcheck if you accept unsigned installs"
 fi
+SIGNATURE_POLICY=required
+[[ $SKIP_SIG -eq 0 ]] || SIGNATURE_POLICY=disabled
+pc_local_package_config "$MERGED$PACCONF" "$MERGED/tmp/pacman-driver.conf" "$SIGNATURE_POLICY" \
+  || die "Cannot prepare driver package signature policy"
 
 # Resume: if a previous run already built everything in the overlay for THIS
 # driver version, skip the download/compile and go straight to payload
 # extraction. (Version check matters: Arch may have bumped since the cached
 # build - then the overlay must be brought up to the newly pinned version.)
-if compgen -G "$UPPER/usr/lib/modules/$KVER/updates/dkms/nvidia.ko*" >/dev/null \
+if [[ -f "$UPPER/usr/lib/steamos-nvidia-build-signature-policy" && "$(cat "$UPPER/usr/lib/steamos-nvidia-build-signature-policy")" == "$SIGNATURE_POLICY" ]] \
+   && compgen -G "$UPPER/usr/lib/modules/$KVER/updates/dkms/nvidia.ko*" >/dev/null \
    && [[ "$(in_chroot "pacman -Q nvidia-utils 2>/dev/null" | awk '{print $2}')" == "$DRIVER_VERSION" ]]; then
   log "Overlay already contains a built nvidia $DRIVER_VERSION module - reusing previous build"
 else
@@ -630,9 +644,12 @@ else
 
   log "Installing pinned Arch driver packages (compiles the module, takes a few minutes)"
   rm -rf "$MERGED/tmp/nvpkgs"; mkdir -p "$MERGED/tmp/nvpkgs"
-  for f in "${PKG_FILES[@]}"; do cp "$WORKDIR/pkgs/$f" "$MERGED/tmp/nvpkgs/"; done
-  in_chroot "pacman --config $PACCONF -U $PACOPTS /tmp/nvpkgs/*.pkg.tar.zst" \
-    || die "pacman -U failed. If it was a signature/keyring error (frozen image keyring vs current Arch packagers), rerun with --skip-sigcheck - the packages came over HTTPS from Arch infrastructure."
+  for f in "${PKG_FILES[@]}"; do
+    cp "$WORKDIR/pkgs/$f" "$MERGED/tmp/nvpkgs/"
+    [[ $SKIP_SIG -eq 1 ]] || cp "$WORKDIR/pkgs/$f.sig" "$MERGED/tmp/nvpkgs/"
+  done
+  in_chroot "pacman --config /tmp/pacman-driver.conf -U $PACOPTS /tmp/nvpkgs/*.pkg.tar.zst" \
+    || die "Driver installation failed. Check the signature, trusted packager key and dependency errors. Use a current trusted Arch keyring; signature checks are not disabled automatically."
 
   if ! compgen -G "$MERGED/usr/lib/modules/$KVER/updates/dkms/nvidia.ko*" >/dev/null; then
     log "DKMS hook didn't build for $KVER - forcing"
@@ -640,6 +657,7 @@ else
     compgen -G "$MERGED/usr/lib/modules/$KVER/updates/dkms/nvidia.ko*" >/dev/null \
       || die "nvidia module failed to build for $KVER (check output above)"
   fi
+  printf '%s\n' "$SIGNATURE_POLICY" > "$MERGED/usr/lib/steamos-nvidia-build-signature-policy"
 fi
 NVIDIA_VER="$(in_chroot "pacman -Q nvidia-utils" | awk '{print $2}')"
 [[ "$NVIDIA_VER" == "$DRIVER_VERSION" ]] \
@@ -843,6 +861,7 @@ exec 9>/run/steamos-nvidia-repatch.lock
 flock -n 9 || { echo "Another driver repair is running." >&2; exit 1; }
 # shellcheck source=lib/pc-support.sh
 source /usr/lib/steamos-nvidia/pc-support.sh
+pc_cleanup_work_images repatch
 # shellcheck source=/dev/null
 DRIVER_CONFIG="$(/usr/bin/python3 -I /usr/lib/steamos-nvidia/driver-change.py request-config)"
 source "$DRIVER_CONFIG"
@@ -1007,8 +1026,10 @@ log "Installing pinned driver $DRIVER_VERSION"
 in_chroot "mkdir -p /tmp/nvpkgs"
 for u in $PKG_URLS; do
   pc_download_package "$u" "$MERGED/tmp/nvpkgs/${u##*/}" || die "Could not download pinned package: ${u##*/}; update remains disabled"
+  pc_download_package_signature "$u" "$MERGED/tmp/nvpkgs/${u##*/}" || die "Could not download package signature: ${u##*/}; update remains disabled"
 done
-in_chroot "pacman -U --noconfirm --needed /tmp/nvpkgs/*.pkg.tar.zst" \
+pc_local_package_config "$MERGED/etc/pacman.conf" "$MERGED/tmp/pacman-driver.conf" || die "Cannot require driver package signatures"
+in_chroot "pacman --config /tmp/pacman-driver.conf -U --noconfirm --needed /tmp/nvpkgs/*.pkg.tar.zst" \
   || die "Driver package installation failed. Check the package signatures, keyring and dependencies in the log."
 # A cloned slot already contains a module. DKMS may skip a downgrade unless
 # forced; install into the disposable overlay and verify all module versions.
@@ -1304,7 +1325,7 @@ ICON
   if [[ -f "$TOOLS/steamos-branch" ]]; then
     install -m 644 "$TOOLS/steamos-branch" "$MNT/usr/lib/steamos-nvidia/installer/steamos-branch"
   fi
-  pc_install_installer_permissions "$MNT" || die "Could not restrict installer permissions"
+  pc_install_installer_permissions "$MNT" recovery || die "Could not restrict installer permissions"
 fi
 
 # Record the exact inputs without marking this candidate as hardware-tested.

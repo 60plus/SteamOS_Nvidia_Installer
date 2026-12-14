@@ -56,12 +56,13 @@ artifact. This upstream feature is experimental (draft pull request 427).
 
 The native Steam GPU compositor uses
 [steam-nvtfp](https://github.com/alessandrorebosio/steam-nvtfp) at
-`ec0bc2c6665f3b34d5ffe8150102463219050130`. Alessandro Rebosio developed the GPU
+`7d6e438a994cd4da7b22187ff50582f0e5303367`. Alessandro Rebosio developed the GPU
 path on the earlier shim by kjvkjvop-lang and the pixmap lifecycle correction
 by 60plus. The original license notice is retained in
 `third_party/steam-nvtfp/LICENSE` and installed as `steam-nvtfp-LICENSE`.
 The 60plus contribution and local integration changes use this project's MIT
-license. Local changes scope the preload to the main WebHelper process and add
-health counters; the GPU copy algorithm is unchanged. Source and binary hashes
+license. Local changes limit the preload to the main WebHelper, add health
+counters and realign GLX presentation with the window connection after a
+handoff. The GPU copy algorithm is unchanged. Source and binary hashes
 are recorded in `native-compositor-build.json`. This is a community workaround,
 not an official Valve implementation.

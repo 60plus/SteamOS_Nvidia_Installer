@@ -33,7 +33,14 @@ class TargetTests(unittest.TestCase):
     def setUp(self):
         self.source = disk('/dev/sda', '8:0', True)
         self.source['children'] = [{'name': '/dev/sda3', 'maj:min': '8:3', 'type': 'part',
-                                    'size': 5120*t.MIB, 'mountpoints': ['/']}]
+                                    'size': 5120*t.MIB, 'mountpoints': ['/'],
+                                    'partlabel': 'rootfs-A', 'fstype': 'btrfs'}]
+        # Labels from the stock recovery image, independent of installed PARTS.
+        self.source['children'].extend(
+            {'name': '/dev/sda'+str(i), 'maj:min': '8:'+str(i), 'type': 'part',
+             'size': 128*t.MIB, 'mountpoints': [None], 'partlabel': label, 'fstype': fs}
+            for i, label, fs in [(1, 'esp', 'vfat'), (2, 'efi-A', 'vfat'),
+                                 (4, 'var-A', 'ext4'), (5, 'home', 'ext4')])
         self.target = disk('/dev/sdb', '8:16', True)
         self.nodes = [self.source, self.target]
 
@@ -54,6 +61,28 @@ class TargetTests(unittest.TestCase):
         self.nodes.append(copy.deepcopy(self.source))
         with self.assertRaises(t.InvalidTarget):
             t.candidates(self.nodes, '8:3')
+
+    def test_installed_source_cannot_erase_another_disk_even_on_usb(self):
+        for usb in (False, True):
+            installed = layout(disk('/dev/nvme0n1', '259:0', usb))
+            root = installed['children'][3]
+            with patch.dict(t.os.environ), patch.object(t.os, 'geteuid', return_value=0), \
+                 patch.object(t, 'snapshot', return_value=([installed, self.target], root['maj:min'])), \
+                 patch.object(t, 'hardware_check') as hardware, patch.object(t.subprocess, 'call') as execute:
+                with self.assertRaisesRegex(t.InvalidTarget, 'recovery USB'):
+                    t.execute_install('all', self.target['name'], t.identity(self.target))
+                execute.assert_not_called()
+                hardware.assert_not_called()
+
+    def test_unknown_recovery_layout_and_extra_partitions_are_rejected(self):
+        for change in ('missing', 'extra', 'renamed'):
+            with self.subTest(change=change):
+                nodes = copy.deepcopy(self.nodes)
+                if change == 'missing': nodes[0]['children'].pop()
+                elif change == 'extra': nodes[0]['children'].append(dict(nodes[0]['children'][-1], partlabel='rootfs-B'))
+                else: nodes[0]['children'][0]['partlabel'] = 'unknown'
+                with self.assertRaises(t.InvalidTarget):
+                    t.validate(nodes, '8:3', self.target['name'], 'all')
 
     def test_disk_changed_after_confirmation(self):
         expected = t.identity(self.target)

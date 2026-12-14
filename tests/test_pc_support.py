@@ -610,7 +610,7 @@ class AddonIntegrity(unittest.TestCase):
             for name, data in payload.items():
                 (artifact / name).write_bytes(data)
             (artifact / 'native-compositor-build.json').write_text(json.dumps({
-                'commit': 'ec0bc2c6665f3b34d5ffe8150102463219050130',
+                'commit': '7d6e438a994cd4da7b22187ff50582f0e5303367',
                 'files': {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}}))
             (artifact / 'steam-nvtfp-LICENSE').write_text('license fixture')
             (root / 'usr/lib/steamos').mkdir()

@@ -12,6 +12,30 @@ jobs:
       - name: Check shell syntax and update safeguards
         run: python3 -m unittest discover -s tests -v
       - name: Check update source migration with root ownership
-        run: sudo python3 -B -m unittest discover -s tests -p test_source_migration.py -v
+        run: |
+          sudo python3 -B -m unittest discover -s tests -p test_source_migration.py -v
+          sudo python3 -B -m unittest discover -s tests -p test_workspace_cleanup.py -v
       - name: Check every shell script
         run: shellcheck -S warning $(git ls-files '*.sh') scripts/steamos-nvidia-diagnostics
+  complete-build-fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes btrfs-progs rsync zstd kmod udev fdisk binutils
+      - name: Exercise complete build orchestration with a synthetic image
+        run: >-
+          sudo unshare --mount --pid --fork --kill-child --mount-proc --propagation private
+          python3 -B tests/integration/complete_build_fixture.py "$RUNNER_TEMP"
+  local-package-signatures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check actual pacman signature enforcement in an isolated container
+        run: >-
+          docker run --rm --network none
+          --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly"
+          --entrypoint /bin/bash archlinux:base
+          /source/tests/integration/package_signatures.sh

@@ -82,6 +82,31 @@ class DownloadTests(unittest.TestCase):
         for name,value in [('--connect-timeout','15'),('--max-time','300'),('--retry','2'),('--retry-max-time','600')]:
             self.assertEqual(flags[flags.index(name)+1],value)
 
+    def test_detached_signature_uses_the_exact_package_mirror_pair(self):
+        name = 'nvidia-utils-610.57.04-1-x86_64.pkg.tar.zst'
+        url = 'https://archive.archlinux.org/packages/n/nvidia-utils/' + name
+        result = shell('pc_download() { printf "%s\\n" "$@"; }; pc_download_package_signature "$1" "$2"', url, '/tmp/package')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [url+'.sig', '/tmp/package.sig',
+                          'https://geo.mirror.pkgbuild.com/extra/os/x86_64/'+name+'.sig'])
+
+    def test_missing_signature_is_not_silently_accepted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/'package'
+            result = shell('pc_download_package_signature "$1" "$2"', self.url+'/missing', str(path))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(Path(str(path)+'.sig').exists())
+
+    def test_required_local_signatures_are_appended_after_frozen_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)/'pacman.conf'; output = Path(temp)/'strict.conf'
+            content = '[options]\nLocalFileSigLevel = Optional\nInclude = /etc/pacman.d/frozen\n'
+            source.write_text(content)
+            result = shell('pc_local_package_config "$1" "$2"', str(source), str(output))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(source.read_text(), content)
+            self.assertTrue(output.read_text().endswith('[options]\nLocalFileSigLevel = Required TrustedOnly\n'))
+
 
 class ActiveRootTests(unittest.TestCase):
     def test_btrfs_source_uses_block_id(self):

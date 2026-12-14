@@ -50,6 +50,27 @@ def source_disk(nodes, root_id):
     return parent, root
 
 
+def require_recovery_source(nodes, root_id):
+    """Allow destructive installation only from the supported recovery layout.
+
+    A USB connection alone is not evidence: installed SteamOS may also run on
+    USB. Check the live source disk, not caller-provided identity or a marker
+    copied into an installed root. Unknown layouts must be reviewed first.
+    """
+    source, root = source_disk(nodes, root_id)
+    parts = source.get('children', [])
+    labels = [p.get('partlabel') for p in parts]
+    required = {'esp', 'efi-A', 'rootfs-A', 'var-A', 'home'}
+    if (root.get('partlabel') != 'rootfs-A'
+            or root.get('fstype') != 'btrfs'
+            or set(labels) != required
+            or len(labels) != len(set(labels))
+            or any(p.get('type') != 'part' or p.get('children') for p in parts)):
+        raise InvalidTarget('Disk installation is available only after booting the recovery USB. '
+                            'The running system is installed SteamOS or has an unrecognised recovery layout.')
+    return source, root
+
+
 def busy(disk):
     return any(any(m for m in (n.get('mountpoints') or [])) for n in flatten([disk]))
 
@@ -67,7 +88,7 @@ def candidates(nodes, root_id):
     # nothing, and a partition editor has none of the checks this tool applies. The
     # installer's own disk stays excluded by device number, and release_disk unmounts
     # the chosen one before validation, which still refuses anything left mounted.
-    source, _ = source_disk(nodes, root_id)
+    source, _ = require_recovery_source(nodes, root_id)
     return [d for d in nodes if d['type'] == 'disk' and d['maj:min'] != source['maj:min']
             and not d.get('ro') and int(d['size']) >= MIN_DISK_BYTES
             and int(d.get('log-sec') or 0) == 512]
@@ -89,7 +110,7 @@ def contents(disk):
 
 
 def validate(nodes, root_id, target, mode, expected=None):
-    source, root = source_disk(nodes, root_id)
+    source, root = require_recovery_source(nodes, root_id)
     matches = [d for d in nodes if d['name'] == target and d['type'] == 'disk']
     if len(matches) != 1:
         raise InvalidTarget('The selected disk is no longer available.')

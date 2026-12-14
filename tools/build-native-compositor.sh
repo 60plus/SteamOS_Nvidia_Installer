@@ -8,7 +8,7 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$(dirname -- "${BASH_SOURCE[0]}")/build-root-guard.sh"
 [[ ! -e $out ]] || { printf 'Output directory already exists: %s\n' "$out" >&2; exit 1; }
 require_stable_build_root "$root"
-chroot "$root" pacman -S --noconfirm gcc glibc linux-api-headers libglvnd libx11 xorgproto vulkan-headers vulkan-icd-loader
+chroot "$root" pacman -S --noconfirm gcc glibc linux-api-headers libglvnd libx11 libxcb libxdamage libxfixes libxext xorgproto vulkan-headers vulkan-icd-loader
 work=$(chroot "$root" mktemp -d /tmp/native-compositor-build.XXXXXX)
 cp -a "$repo/third_party/steam-nvtfp/." "$root$work/"
 python3 -I - "$root$work" <<'VERIFY'
@@ -16,12 +16,14 @@ import hashlib,json,sys
 from pathlib import Path
 root=Path(sys.argv[1])
 source=json.loads((root/'source.json').read_text())
-assert source['commit']=='ec0bc2c6665f3b34d5ffe8150102463219050130'
+assert source['commit']=='7d6e438a994cd4da7b22187ff50582f0e5303367'
 for name,expected in source['files'].items():
     assert Path(name).name==name
     assert hashlib.sha256((root/'src'/name).read_bytes()).hexdigest()==expected,name
 VERIFY
-chroot "$root" gcc -O2 -Wall -Wextra -shared -fPIC "$work/src/steamwebhelper-nv-tfp-vk.c" -ldl -lpthread -o "$work/steamwebhelper-nv-tfp-vk.so"
+chroot "$root" gcc -O2 -Wall -Wextra -fno-lto -fvisibility=hidden -shared -fPIC \
+  "$work/src/shim-hooks.c" "$work/src/shim-gpu.c" "$work/src/shim-cpu.c" \
+  "$work/src/shim-libs.c" "$work/src/shim-x11.c" -ldl -lpthread -o "$work/steamwebhelper-nv-tfp-vk.so"
 chroot "$root" gcc -O2 -Wall -Wextra "$work/src/nvtfp-helper.c" -lEGL -lGL -lvulkan -o "$work/nvtfp-helper"
 mkdir -p "$out"
 install -m 755 "$root$work/steamwebhelper-nv-tfp-vk.so" "$root$work/nvtfp-helper" "$out/"

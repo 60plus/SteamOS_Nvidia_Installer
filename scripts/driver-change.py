@@ -35,6 +35,15 @@ def run(*args, capture=True):
     return result.stdout.strip() if capture else ''
 
 
+def cleanup_update_workspaces():
+    # Both updaters hold the shared update lock before calling this helper.
+    run('/bin/bash', '-c',
+        'source /usr/lib/steamos-nvidia/pc-support.sh; pc_cleanup_work_images driver-root; '
+        '(exec 9>/run/steamos-nvidia-repatch.lock; '
+        'if flock -n 9; then pc_cleanup_work_images repatch; fi)',
+        capture=False)
+
+
 def read_config(path):
     result = {}
     for line in path.read_text().splitlines():
@@ -350,6 +359,7 @@ def main():
         return
     with open('/run/steamos-nvidia-update.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        cleanup_update_workspaces()
         if args.command == 'install':
             install(args.version)
         else:

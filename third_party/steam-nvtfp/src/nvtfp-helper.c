@@ -13,29 +13,31 @@
  *   FREE:  releases everything for one id.
  *
  * Protocol: SOCK_SEQPACKET on fd 3, fixed-size messages, fds via SCM_RIGHTS.
- * The helper exits when the socket closes (Steam's webhelper exited).
+ * The helper exits when the socket closes (Steam's webhelper exited). It must
+ * not use PR_SET_PDEATHSIG: that fires when the *thread* that started it exits.
  */
 #define _GNU_SOURCE
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GL/gl.h>
 #include <GL/glext.h>
+#include <errno.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/prctl.h>
-#include <sys/socket.h>
-#include <signal.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <vulkan/vulkan.h>
 
 #include "nvtfp-proto.h"
 
+static uint8_t gpu_uuid[NVTFP_UUID_SIZE];   /* the GPU used by both EGL and Vulkan */
+
 static void logm(const char *m) { fprintf(stderr, "[nvtfp-helper] %s\n", m); }
 
-/* ---------- Vulkan allocator ---------- */
+/* ---------- Vulkan allocator (after egl_init, which picks the GPU) ---------- */
 static VkInstance vi; static VkPhysicalDevice vpd; static VkDevice vd;
 static PFN_vkGetMemoryFdKHR p_vkGetMemoryFdKHR;
 
@@ -45,12 +47,14 @@ static int vk_init(void) {
     VkInstanceCreateInfo ici = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
     if (vkCreateInstance(&ici, NULL, &vi) != VK_SUCCESS) return 0;
     uint32_t n = 8; VkPhysicalDevice pds[8];
-    if (vkEnumeratePhysicalDevices(vi, &n, pds) < 0 || !n) return 0;
-    vpd = pds[0];
-    for (uint32_t i = 0; i < n; i++) {
-        VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(pds[i], &pr);
-        if (pr.vendorID == 0x10DE) { vpd = pds[i]; break; }
+    if (vkEnumeratePhysicalDevices(vi, &n, pds) < 0) return 0;
+    for (uint32_t i = 0; i < n && !vpd; i++) {
+        VkPhysicalDeviceIDProperties id = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
+        VkPhysicalDeviceProperties2 pr = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &id };
+        vkGetPhysicalDeviceProperties2(pds[i], &pr);
+        if (memcmp(id.deviceUUID, gpu_uuid, NVTFP_UUID_SIZE) == 0) vpd = pds[i];
     }
+    if (!vpd) { logm("no Vulkan device matches the EGL one"); return 0; }
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex = 0, .queueCount = 1, .pQueuePriorities = &prio };
@@ -78,12 +82,24 @@ static PFNGLCHECKFRAMEBUFFERSTATUSPROC p_glCheckFramebufferStatus;
 static PFNGLBLITFRAMEBUFFERPROC p_glBlitFramebuffer;
 
 #define LGL(n) do { p_##n = (void*)eglGetProcAddress(#n); if (!p_##n) { logm("missing " #n); return 0; } } while (0)
+/* Does the current context run on the GPU Steam uses? Stores its UUID. */
+static int right_gpu(void) {
+    PFNGLGETUNSIGNEDBYTEI_VEXTPROC get = (void *)eglGetProcAddress("glGetUnsignedBytei_vEXT");
+    if (!get) return 0;
+    get(GL_DEVICE_UUID_EXT, 0, gpu_uuid);
+    const char *want = getenv(NVTFP_UUID_ENV);
+    if (!want || strlen(want) != 2 * NVTFP_UUID_SIZE) return 1;
+    char hex[2 * NVTFP_UUID_SIZE + 1];
+    for (int i = 0; i < NVTFP_UUID_SIZE; i++) sprintf(hex + 2 * i, "%02x", gpu_uuid[i]);
+    return strcmp(hex, want) == 0;
+}
+
 static int egl_init(void) {
     PFNEGLQUERYDEVICESEXTPROC qd = (void*)eglGetProcAddress("eglQueryDevicesEXT");
     if (!qd) return 0;
     EGLDeviceEXT devs[8]; EGLint nd = 0;
     if (!qd(8, devs, &nd) || nd < 1) return 0;
-    for (int i = 0; i < nd && !ec; i++) {
+    for (int i = 0; i < nd; i++) {
         EGLDisplay d = eglGetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, devs[i], NULL);
         EGLint ma, mi;
         if (!d || !eglInitialize(d, &ma, &mi)) continue;
@@ -91,7 +107,10 @@ static int egl_init(void) {
         if (!vendor || !strstr(vendor, "NVIDIA")) continue;
         eglBindAPI(EGL_OPENGL_API);
         EGLContext c = eglCreateContext(d, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, (EGLint[]){ EGL_NONE });
-        if (c && eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, c)) { ed = d; ec = c; }
+        if (!c) continue;
+        if (eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, c) && right_gpu()) { ed = d; ec = c; break; }
+        eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        eglDestroyContext(d, c);
     }
     if (!ec) return 0;
     LGL(glEGLImageTargetTexture2DOES); LGL(glCreateMemoryObjectsEXT); LGL(glDeleteMemoryObjectsEXT);
@@ -138,9 +157,10 @@ static int obj_setup(const NvtfpReq *q, int dmabuf_fd, uint64_t *size_out) {
     memset(o, 0, sizeof(*o));
     o->used = 1; o->id = q->id; o->w = q->w; o->h = q->h; o->dmabuf_fd = dmabuf_fd;
 
+    uint32_t fourcc = q->depth == 32 ? 0x34325241 /* AR24 */ : q->depth == 30 ? 0x30335258 /* XR30 */ : 0x34325258 /* XR24 */;
     EGLAttrib at[] = {
         EGL_WIDTH, q->w, EGL_HEIGHT, q->h,
-        EGL_LINUX_DRM_FOURCC_EXT, q->depth == 32 ? 0x34325241 /* AR24 */ : 0x34325258 /* XR24 */,
+        EGL_LINUX_DRM_FOURCC_EXT, fourcc,
         EGL_DMA_BUF_PLANE0_FD_EXT, dmabuf_fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, q->offset,
         EGL_DMA_BUF_PLANE0_PITCH_EXT, q->stride,
         EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, (EGLAttrib)(q->modifier & 0xffffffffu),
@@ -186,6 +206,7 @@ static int obj_setup(const NvtfpReq *q, int dmabuf_fd, uint64_t *size_out) {
     GLint dedicated = GL_TRUE;
     p_glMemoryObjectParameterivEXT(o->mem, GL_DEDICATED_MEMORY_OBJECT_EXT, &dedicated);
     p_glImportMemoryFdEXT(o->mem, req.size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd_own);
+    if (glGetError() != GL_NO_ERROR) { logm("memory import failed"); close(fd_own); close(fd_client); goto fail; }
     glGenTextures(1, &o->dst_tex);
     glBindTexture(GL_TEXTURE_2D, o->dst_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_TILING_EXT, GL_OPTIMAL_TILING_EXT);
@@ -207,15 +228,17 @@ fail:
     return -1;
 }
 
-static int obj_copy(uint32_t id) {
+static int obj_copy(uint32_t id, int32_t *late) {
+    static int debug = -1;
+    if (debug < 0) { const char *v = getenv("NVTFP_DEBUG"); debug = v && *v && strcmp(v, "0") != 0; }
     Obj *o = find(id);
     if (!o) return 0;
     struct pollfd pfd = { .fd = o->dmabuf_fd, .events = POLLIN };
-    poll(&pfd, 1, 50);   /* wait (bounded) for Xwayland's pending GPU writes */
+    *late = poll(&pfd, 1, 50) == 0;   /* wait (bounded) for Xwayland's pending GPU writes */
     p_glBindFramebuffer(GL_READ_FRAMEBUFFER, o->fbo[0]);
     p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, o->fbo[1]);
     p_glBlitFramebuffer(0, 0, o->w, o->h, 0, 0, o->w, o->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    if (getenv("NVTFP_DEBUG")) {
+    if (debug) {
         unsigned char a[4] = {0}, b[4] = {0};
         p_glBindFramebuffer(GL_READ_FRAMEBUFFER, o->fbo[0]);
         glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, a);
@@ -229,59 +252,38 @@ static int obj_copy(uint32_t id) {
     return glGetError() == GL_NO_ERROR;
 }
 
-/* ---------- IPC ---------- */
-static int recv_req(int s, NvtfpReq *q, int *fd) {
-    char cbuf[CMSG_SPACE(sizeof(int))];
-    struct iovec iov = { q, sizeof(*q) };
-    struct msghdr m = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = sizeof(cbuf) };
-    ssize_t n = recvmsg(s, &m, MSG_CMSG_CLOEXEC);
-    if (n != (ssize_t)sizeof(*q)) return 0;
-    *fd = -1;
-    for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
-        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) memcpy(fd, CMSG_DATA(c), sizeof(int));
-    return 1;
-}
-
-static void send_rep(int s, const NvtfpRep *r, int fd) {
-    char cbuf[CMSG_SPACE(sizeof(int))];
-    struct iovec iov = { (void*)r, sizeof(*r) };
-    struct msghdr m = { .msg_iov = &iov, .msg_iovlen = 1 };
-    if (fd >= 0) {
-        memset(cbuf, 0, sizeof(cbuf));
-        m.msg_control = cbuf; m.msg_controllen = sizeof(cbuf);
-        struct cmsghdr *c = CMSG_FIRSTHDR(&m);
-        c->cmsg_level = SOL_SOCKET; c->cmsg_type = SCM_RIGHTS; c->cmsg_len = CMSG_LEN(sizeof(int));
-        memcpy(CMSG_DATA(c), &fd, sizeof(int));
-    }
-    sendmsg(s, &m, MSG_NOSIGNAL);
+/* ---------- main loop ---------- */
+static void reply(const NvtfpRep *r, int fd) {
+    nvtfp_send(NVTFP_SOCK_FD, r, sizeof(*r), fd);
     if (fd >= 0) close(fd);
 }
 
 int main(void) {
-    prctl(PR_SET_PDEATHSIG, SIGTERM);
-    int s = NVTFP_SOCK_FD;
+    /* Drop whatever else the web helper left open across exec. */
+    syscall(SYS_close_range, NVTFP_SOCK_FD + 1, ~0U, 0);
     for (int i = 0; i < MAX_OBJ; i++) objs[i].dmabuf_fd = -1;
-    NvtfpRep hello = { .ok = vk_init() && egl_init() };
-    if (!hello.ok) logm("init failed (Vulkan or EGL)");
-    send_rep(s, &hello, -1);
+    NvtfpRep hello = { .ok = egl_init() && vk_init(), .size = NVTFP_PROTO_VERSION };
+    if (!hello.ok) logm("init failed (EGL or Vulkan)");
+    reply(&hello, -1);
     if (!hello.ok) return 1;
-    NvtfpReq q; int fd;
-    while (recv_req(s, &q, &fd)) {
+    NvtfpReq q;
+    int fd;
+    while (nvtfp_recv(NVTFP_SOCK_FD, &q, sizeof(q), &fd)) {
         NvtfpRep r = { 0 };
         int out = -1;
         if (q.op == NVTFP_OP_SETUP && fd >= 0) {
-            out = obj_setup(&q, fd, &r.size);
+            out = obj_setup(&q, fd, &r.size);   /* takes the fd */
+            fd = -1;
             r.ok = out >= 0;
         } else if (q.op == NVTFP_OP_COPY) {
-            if (fd >= 0) close(fd);
-            r.ok = obj_copy(q.id);
+            r.ok = obj_copy(q.id, &r.late);
         } else if (q.op == NVTFP_OP_FREE) {
-            if (fd >= 0) close(fd);
             Obj *o = find(q.id);
             if (o) obj_free(o);
             r.ok = 1;
-        } else if (fd >= 0) close(fd);
-        send_rep(s, &r, out);
+        }
+        if (fd >= 0) close(fd);
+        reply(&r, out);
     }
     return 0;
 }

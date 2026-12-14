@@ -5,7 +5,8 @@ import os,pathlib,subprocess,tempfile,shutil,hashlib,sys
 P=pathlib.Path
 base=P(tempfile.mkdtemp(prefix='complete-test-',dir=sys.argv[1]))
 repo=base/'repo';(repo/'tools').mkdir(parents=True);(repo/'config').mkdir()
-for name in ['build-complete.sh','check-build-host.sh']:shutil.copy(P(__file__).resolve().parents[2]/'tools'/name,repo/'tools'/name)
+for name in ['build-complete.sh','check-build-host.sh','prepare-build-root.sh']:shutil.copy(P(__file__).resolve().parents[2]/'tools'/name,repo/'tools'/name)
+shutil.copy(P(__file__).resolve().parents[2]/'config/build-baselines.json',repo/'config/build-baselines.json')
 (repo/'config/github-stable.json').write_text('{"public_key":"fixture","release_api":"https://example.invalid/"}')
 fake=base/'bin';fake.mkdir()
 def script(p,s):p.write_text('#!/bin/bash\nset -euo pipefail\n'+s);p.chmod(0o755)
@@ -36,7 +37,10 @@ try:
  for x in ['etc','proc','dev','sys']:(mnt/x).mkdir()
  (mnt/'etc/os-release').write_text('ID=steamos\nVERSION_ID=3.8.14\n')
 finally:
- subprocess.run(['umount',mnt],check=True);subprocess.run(['losetup','-d',loop],check=True)
+ try:
+  if os.path.ismount(mnt):subprocess.run(['umount',mnt],check=True)
+ finally:
+  subprocess.run(['losetup','-d',loop],check=True)
 sha=lambda:hashlib.sha256(image.read_bytes()).hexdigest()
 before=sha();env=dict(os.environ,PATH=str(fake)+':'+os.environ['PATH'])
 final=base/'recovery-nvidia-usbinstall.img';partial=base/'recovery-nvidia-usbinstall.partial.img'

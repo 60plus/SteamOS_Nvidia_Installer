@@ -66,6 +66,50 @@ class SharedHomeStartup(unittest.TestCase):
                                '/home/deck/.local/share/Steam/steamrt64/steamwebhelper.sh', *args],
                               env=env, capture_output=True, text=True)
 
+    def launch_gpu(self, reject='', devkit=False):
+        """Run the actual session launcher inside the isolated fixture root."""
+        scripts = {
+            'usr/bin/python3': '#!/bin/bash\n[[ "${3-}" == "${TEST_REJECT-}" ]] && exit 1\nexit 0\n',
+            'usr/bin/steam': '#!/bin/bash\nprintf "route=steam\\nsession=%s\\n" "${STEAMOS_NVIDIA_GPU_SESSION-}"\nprintf "arg=%s\\n" "$@"\n',
+            'usr/lib/steamos/steam-launcher': '#!/bin/bash\nprintf "route=vendor\\nsession=%s\\n" "${STEAMOS_NVIDIA_GPU_SESSION-}"\nprintf "arg=%s\\n" "$@"\n',
+        }
+        if devkit:
+            scripts['home/deck/devkit-game/devkit-steam'] = scripts['usr/bin/steam'].replace('route=steam', 'route=devkit')
+        for name, body in scripts.items():
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body)
+            target.chmod(0o755)
+        launcher = self.root / 'usr/lib/steamos-nvidia/gpu-launcher.sh'
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        launcher.write_bytes((SOURCE / 'scripts/gpu-launcher.sh').read_bytes())
+        env = dict(os.environ, HOME='/home/deck', TEST_REJECT=reject)
+        for key in ('LD_PRELOAD', 'LD_LIBRARY_PATH', 'STEAMOS_NVIDIA_GPU_SESSION'):
+            env.pop(key, None)
+        return subprocess.run(['chroot', str(self.root), '/bin/bash',
+                               '/usr/lib/steamos-nvidia/gpu-launcher.sh'],
+                              env=env, capture_output=True, text=True)
+
+    def test_session_launcher_passes_both_cef_flags_to_steam_and_devkit(self):
+        expected = ['-steamos3', '-steampal', '-steamdeck', '-gamepadui',
+                    '-cef-force-gpu', '-cef-disable-xcomposite-workaround']
+        for devkit in (False, True):
+            with self.subTest(devkit=devkit):
+                result = self.launch_gpu(devkit=devkit)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('route=' + ('devkit' if devkit else 'steam'), result.stdout)
+                self.assertIn('session=1', result.stdout)
+                self.assertEqual([s[4:] for s in result.stdout.splitlines() if s.startswith('arg=')], expected)
+
+    def test_session_launcher_keeps_disabled_or_failed_preparation_on_vendor_path(self):
+        for rejected in ('enabled', 'prepare-launch'):
+            with self.subTest(rejected=rejected):
+                result = self.launch_gpu(reject=rejected)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('route=vendor\nsession=\n', result.stdout)
+                self.assertNotIn('-cef-', result.stdout)
+                self.assertNotIn('session=1', result.stdout)
+
     def test_released_wrapper_fails_but_home_wrapper_starts(self):
         self.wrapper.write_bytes(b'#!/bin/bash\nexec /usr/lib/steamos-nvidia/gpu-helper.sh "$@"\n')
         failed = self.launch()

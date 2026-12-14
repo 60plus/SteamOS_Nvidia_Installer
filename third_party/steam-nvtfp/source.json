@@ -1,14 +1,32 @@
 {
   "repository": "https://github.com/alessandrorebosio/steam-nvtfp",
-  "commit": "ec0bc2c6665f3b34d5ffe8150102463219050130",
+  "version": "v0.1.0",
+  "commit": "7d6e438a994cd4da7b22187ff50582f0e5303367",
   "changes": [
-    "Limit interception to the main WebHelper process",
     "Restore the inherited preload before child exec",
-    "Expose cumulative GPU health counters"
+    "Keep interception in the original main WebHelper across forks",
+    "Expose cumulative GPU health counters for the startup supervisor",
+    "Keep GLX presentation on the window connection across display mode changes"
   ],
+  "upstream_files": {
+    "nvtfp-helper.c": "d6b2e3d03d08c8b0cb27c33b969364c0de487ac2edd7d3b6e504cd4b17e4aeb3",
+    "nvtfp-proto.h": "191a89f0c5033586ced588c5b478212018e9f0a15921929749a7ead515c18c4e",
+    "shim-cpu.c": "007cac912818edebc7c4c21f3829564e31928069bc13ca4667263f477e83f3fb",
+    "shim-gpu.c": "b68bb86b4fd006e570b3df80010d0b756a996957ed8aa0b1e12bb272eddb3962",
+    "shim-hooks.c": "1beaab2bfe792ec40fcd5ec8b16e10122e321e7ccf928852de9a7ce412dfa332",
+    "shim-libs.c": "32eb2de1966a76f4bd7fac5ebba832868e9afc9753c54227cadc6ecbe0f19b8c",
+    "shim-x11.c": "bca8e0974108df3abe9c912ca48127dbcec83bf0977690941088b1bd4aa00617",
+    "shim.h": "df32f7cbbf90e6a3b68f6901b47d464256e0886cf2ab0c56e9732344a1f79732"
+  },
   "files": {
-    "nvtfp-helper.c": "b2e94b9a30310e3e2356876117622a831b175c48219f8983b951257c06681951",
-    "nvtfp-proto.h": "3323c0dc4d306db16a315d28f8029df6f170778a6f0cc7d5aea756d20a355d7a",
-    "steamwebhelper-nv-tfp-vk.c": "c3981b5b286658cf173199b1dd24a0444f0c84f4079d631735a17fe102c36db6"
+    "nvtfp-helper.c": "d6b2e3d03d08c8b0cb27c33b969364c0de487ac2edd7d3b6e504cd4b17e4aeb3",
+    "nvtfp-proto.h": "191a89f0c5033586ced588c5b478212018e9f0a15921929749a7ead515c18c4e",
+    "shim-cpu.c": "007cac912818edebc7c4c21f3829564e31928069bc13ca4667263f477e83f3fb",
+    "shim-gpu.c": "b68bb86b4fd006e570b3df80010d0b756a996957ed8aa0b1e12bb272eddb3962",
+    "shim-hooks.c": "b768c69f6a932e7dfae5145eae7dd702a88cba60bc364817180f3293ca662b67",
+    "shim-libs.c": "32eb2de1966a76f4bd7fac5ebba832868e9afc9753c54227cadc6ecbe0f19b8c",
+    "shim-x11.c": "bca8e0974108df3abe9c912ca48127dbcec83bf0977690941088b1bd4aa00617",
+    "shim.h": "df32f7cbbf90e6a3b68f6901b47d464256e0886cf2ab0c56e9732344a1f79732",
+    "resize-policy.h": "991fcee52bef684966ee42a6a11ec0e72eef5603fabc2b710b60bc7b6c002936"
   }
 }

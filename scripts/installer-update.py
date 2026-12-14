@@ -496,6 +496,7 @@ def main():
         return
     with open('/run/steamos-nvidia-update.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        d.cleanup_update_workspaces()
         if args.command == 'rollback':
             d.rollback(); return
         with tempfile.TemporaryDirectory(prefix='installer-update-') as tmp:

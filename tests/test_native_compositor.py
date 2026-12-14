@@ -107,7 +107,7 @@ class ManagerTests(unittest.TestCase):
         clock=[0.0];pid=[100];reasons=[];reloads=[]
         def procs():return [{'pid':pid[0],'start':str(pid[0]),'parent':'50','type':'main','managed_session':True,'shim':False}]
         def reload(p):reloads.append(p['pid']);pid[0]+=1;return True
-        with patch.object(m,'ensure_runtime'),patch.object(m,'process_snapshot',side_effect=procs),patch.object(m,'browser_reload',side_effect=reload),patch.object(m,'report_problem',side_effect=reasons.append),patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),patch.object(m.time,'sleep',side_effect=lambda s:clock.__setitem__(0,clock[0]+s)):
+        with patch.object(m,'ensure_runtime'),patch.object(m,'process_snapshot',side_effect=procs),patch.object(m,'browser_reload',side_effect=reload),patch.object(m,'fallback',side_effect=lambda reason,p:reasons.append(reason)),patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),patch.object(m.time,'sleep',side_effect=lambda s:clock.__setitem__(0,clock[0]+s)):
             m.watch()
         self.assertEqual(len(reloads),2)
         self.assertEqual(reasons,['browser-reload-limit'])
@@ -121,10 +121,102 @@ class ManagerTests(unittest.TestCase):
             if healthy[0]>=3:(self.base/'integration-version.json').write_text('{"version":"0.3.1"}')
             else:
                 pid[0]+=1;hooked[0]=False;m.WRAPPER.write_bytes(m.ORIGINAL_WRAPPER)
-            return {'pid':p,'gpu':5,'cpu':0,'gpu_fail':0,'updated':1}
+            return {'pid':p,'gpu':5,'cpu':0,'gpu_fail':0,'updated':int(m.time.time())}
         with patch.object(m,'ensure_runtime'),patch.object(m,'process_snapshot',side_effect=procs),patch.object(m,'browser_reload',side_effect=reload),patch.object(m,'health_for',side_effect=health),patch.object(m,'report_problem',side_effect=reasons.append),patch.object(m.time,'monotonic',side_effect=lambda:clock[0]),patch.object(m.time,'sleep',side_effect=lambda s:clock.__setitem__(0,clock[0]+s)):
             m.watch()
         self.assertEqual(len(repaired),3)
         self.assertEqual(reasons,[])
+
+    def test_repeated_failed_sessions_restore_vendor_and_hold_next_launch(self):
+        for attempt in range(m.FAILURE_LIMIT):
+            with patch.object(m, '_prepare_launch', side_effect=m.ensure_wrapper):
+                self.assertTrue(m.prepare_launch())
+            m.fallback('missing-gpu-health')
+            self.assertEqual(m.WRAPPER.read_bytes(), m.ORIGINAL_WRAPPER)
+        with patch.object(m, '_prepare_launch') as prepare:
+            self.assertFalse(m.prepare_launch())
+            prepare.assert_not_called()
+        self.assertEqual(m.startup_state()['failures'], m.FAILURE_LIMIT)
+
+    def test_one_attempt_is_not_counted_twice(self):
+        with patch.object(m, '_prepare_launch'):
+            m.prepare_launch()
+        m.fallback('first failure'); m.fallback('repeated diagnostic')
+        self.assertEqual(m.startup_state()['failures'], 1)
+
+    def test_changed_helper_allows_retry_but_same_configuration_stays_held(self):
+        value = m.startup_state(); value['failures'] = m.FAILURE_LIMIT
+        m.save('startup.json', value)
+        with patch.object(m, '_prepare_launch') as prepare:
+            self.assertFalse(m.prepare_launch())
+            (m.BASE / 'gpu-helper.sh').write_bytes(b'new reviewed helper')
+            self.assertTrue(m.prepare_launch())
+            self.assertEqual(prepare.call_count, 1)
+
+    def test_changed_steam_browser_allows_retry(self):
+        browser = m.STEAM / 'steamrt64/steamwebhelper'
+        browser.parent.mkdir(parents=True); browser.write_bytes(b'old browser')
+        value = m.startup_state(); value['failures'] = m.FAILURE_LIMIT
+        m.save('startup.json', value)
+        browser.write_bytes(b'updated Steam browser')
+        with patch.object(m, '_prepare_launch'):
+            self.assertTrue(m.prepare_launch())
+        self.assertEqual(m.startup_state()['failures'], 0)
+
+    def test_unpacking_browser_keeps_pending_start_with_one_new_deadline(self):
+        browser = m.STEAM / 'steamrt64/steamwebhelper'
+        browser.parent.mkdir(parents=True); browser.write_bytes(b'old browser')
+        with patch.object(m.time, 'monotonic', return_value=100), patch.object(m, 'process_start', return_value='boot:42'):
+            with patch.object(m, '_prepare_launch'):
+                m.prepare_launch()
+        browser.write_bytes(b'new browser downloaded during startup')
+        with patch.object(m.time, 'monotonic', return_value=250), patch.object(m, 'process_start', return_value='boot:42'):
+            value = m.startup_state()
+        self.assertEqual(value['attempt']['started'], 250)
+        with patch.object(m.time, 'monotonic', return_value=400), patch.object(m, 'process_start', return_value='boot:42'):
+            self.assertEqual(m.startup_state()['attempt']['started'], 250)
+            self.assertFalse(m.no_browser_deadline(value))
+        with patch.object(m.time, 'monotonic', return_value=250 + m.START_TIMEOUT + 1), patch.object(m, 'process_start', return_value='boot:42'):
+            self.assertTrue(m.no_browser_deadline(value))
+
+    def test_normal_bootstrap_wait_and_finished_session_do_not_count_as_failures(self):
+        value = m.startup_state()
+        with patch.object(m.time, 'monotonic', return_value=100), patch.object(m, 'process_start', return_value='boot:42'):
+            m.begin_attempt(value)
+        with patch.object(m.time, 'monotonic', return_value=100 + m.START_TIMEOUT - 1), patch.object(m, 'process_start', return_value='boot:42'):
+            self.assertFalse(m.no_browser_deadline(value))
+        with patch.object(m.time, 'monotonic', return_value=100 + m.START_TIMEOUT + 1):
+            with patch.object(m, 'process_start', return_value=''):
+                self.assertFalse(m.no_browser_deadline(value))
+            with patch.object(m, 'process_start', return_value='new-boot:42'):
+                self.assertFalse(m.no_browser_deadline(value))
+            with patch.object(m, 'process_start', return_value='boot:42'):
+                self.assertTrue(m.no_browser_deadline(value))
+
+    def test_fallback_never_overwrites_unrecognised_vendor_wrapper(self):
+        m.WRAPPER.write_bytes(b'future Valve wrapper')
+        m.fallback('test failure')
+        self.assertEqual(m.WRAPPER.read_bytes(), b'future Valve wrapper')
+
+    def test_stable_browser_clears_previous_failure(self):
+        value = m.startup_state(); value['failures'] = 1
+        m.save('startup.json', value)
+        clock = [0.0]
+        p = {'pid':100,'start':'10','parent':'50','type':'main','managed_session':True,'shim':True}
+        def sleep(seconds):
+            clock[0] += seconds
+            if clock[0] > m.STABLE_SECONDS + 8:
+                (self.base/'integration-version.json').write_text('{"version":"0.3.1"}')
+        with patch.object(m, 'ensure_runtime'), patch.object(m, 'process_snapshot', return_value=[p]), \
+             patch.object(m, 'health_for', side_effect=lambda pid: {'pid':pid,'gpu':5,'cpu':0,'gpu_fail':0,'updated':int(m.time.time())}), \
+             patch.object(m.time, 'monotonic', side_effect=lambda:clock[0]), patch.object(m.time, 'sleep', side_effect=sleep):
+            m.watch()
+        self.assertEqual(m.startup_state()['failures'], 0)
+
+    def test_corrupt_guard_fails_preparation_without_leaving_managed_wrapper(self):
+        m.ensure_wrapper(); (m.STATE/'startup.json').write_text('{broken')
+        with self.assertRaises(ValueError):
+            m.prepare_launch()
+        self.assertEqual(m.WRAPPER.read_bytes(), m.ORIGINAL_WRAPPER)
 
 if __name__=='__main__':unittest.main(verbosity=2)

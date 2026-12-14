@@ -1,21 +1,13 @@
 Scope of this license
 =====================
 
-The MIT License below applies to every file in this repository, including
-the code by kjvkjvop-lang, who agreed to MIT in
-https://github.com/ValveSoftware/steam-for-linux/issues/13372#issuecomment-7631678025
+The MIT License below applies to every file in this repository, including:
 
-The one exception is the glXDestroyGLXPixmap lifecycle fix by 60plus
-(free_fake(), my_glXDestroyPixmap(), my_glXDestroyGLXPixmap() and their
-hooks), which appears in:
-
-  - src/original-cpu/steamwebhelper-nv-tfp.c
-  - src/original-cpu/steamwebhelper-nv-tfp-damage.c
-  - src/steamwebhelper-nv-tfp-vk.c
-
-60plus's permission and preferred license have been requested in
-https://github.com/ValveSoftware/steam-for-linux/issues/13372. Until they
-answer, no license is granted for those parts.
+  - the code by kjvkjvop-lang, who agreed to MIT in
+    https://github.com/ValveSoftware/steam-for-linux/issues/13372#issuecomment-7631678025
+  - the glXDestroyGLXPixmap lifecycle fix by 60plus, who released their
+    contribution under MIT in
+    https://github.com/60plus/SteamOS_Nvidia_Installer/blob/v0.3.2/THIRD_PARTY.md
 
 
 MIT License
@@ -23,6 +15,7 @@ MIT License
 
 Copyright (c) 2026 Alessandro Rebosio
 Copyright (c) 2026 kjvkjvop-lang
+Copyright (c) 2026 60plus
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -33,6 +33,11 @@ with a controller or switch to Desktop Mode when you need a full Linux desktop.
 - **Installer tools stay current:** configured images include a desktop updater for signed project fixes.
 - **Built on your machine:** the original recovery image is kept intact. Choose a driver version and produce your own USB image.
 
+Installer 0.3.4 fixes incorrect Game Mode scaling after resolution changes and
+adds recovery for failed GPU launches. It also fixes first-update validation
+and tightens driver package verification and installer permissions.
+See the [0.3.4 notes](docs/releases/0.3.4.md).
+
 Installer 0.3.3 corrects driver payload copying, retains streaming libraries when
 optional compute components are trimmed, and separates the free-space limits for
 desktop updates and driver rebuilds. See the [0.3.3 notes](docs/releases/0.3.3.md).
@@ -43,7 +48,7 @@ layer. Float and other compatible themes can target the original Steam windows,
 without modifying their files. The integration repairs its startup wrapper after
 Steam verification; it no longer patches changing JavaScript UI bundles.
 Gamescope remains at 3.17.1. See the
-[release notes](https://github.com/60plus/SteamOS_Nvidia_Installer/releases/tag/v0.3.3)
+[release notes](https://github.com/60plus/SteamOS_Nvidia_Installer/releases/tag/v0.3.4)
 and [native Steam GPU compositing](https://github.com/60plus/SteamOS_Nvidia_Installer/wiki/How-it-works#native-steam-gpu-compositing).
 
 The corrected 0.3.2 package fixes a Steam Runtime startup-path error in the first
