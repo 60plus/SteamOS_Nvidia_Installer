@@ -563,7 +563,7 @@ for defaults, space requirements and the current validation scope.
 Since 0.3.2, the installer has used Steam's original notification, Main Menu and Quick Access
 windows. A scoped GLX shim and an EGL helper copy the window pixmaps on the GPU.
 The implementation is based on the community
-[steam-nvtfp project](https://github.com/alessandrorebosio/steam-nvtfp). Version 0.3.4 uses v0.1.0 at
+[steam-nvtfp project](https://github.com/alessandrorebosio/steam-nvtfp). Version 0.3.5 uses v0.1.0 at
 `7d6e438a994cd4da7b22187ff50582f0e5303367`. This is not an official Valve fix.
 
 Only the main Steam WebHelper process loads the shim. It restores the prior
@@ -573,16 +573,22 @@ is disabled in the shipped configuration.
 
 ### Startup and Steam updates
 
-Before launching Steam, the host supervisor verifies the shipped GPU binaries
-and copies the helper, library and launcher into
-`~/.local/share/steamos-nvidia/gpu`. The startup wrapper and helper use this
-home-directory path because Steam Runtime replaces the host's `/usr` inside its
-container. Runtime copies are checked against the installed payload at startup.
-The known wrapper from the withdrawn first 0.3.2 package is migrated automatically.
-If preparation fails, a known managed wrapper is restored to the vendor startup
-file so the normal Steam launcher can still run.
+In 0.3.5, the Game Mode launcher checks the shipped GPU binaries and
+copies the helper, library and Bash startup file into
+`~/.local/share/steamos-nvidia/gpu`. The home directory is visible inside
+Steam Runtime even when the host's `/usr` is replaced. On upgrade, only an
+exact match for a known project wrapper is restored to the original Valve
+script. The integration leaves an unknown script alone and starts Steam
+without the workaround.
 
-In 0.3.4 the Game Mode launcher uses both `-cef-force-gpu` and
+The launcher passes `BASH_ENV` to the Game Mode launch tree. Before enabling
+the library, the startup file checks the session token, the script's identity
+and contents, and the browser arguments. Game processes can inherit the path.
+A non-interactive Bash script with a nonzero Steam game or app ID clears
+the selector and session variables for its children. If the user already
+provides a Bash startup file, the launcher preserves it and skips the fix.
+
+Since 0.3.4 the Game Mode launcher has used both `-cef-force-gpu` and
 `-cef-disable-xcomposite-workaround`. When the main WebHelper binds the same
 GLX context and window on a second X connection but presents on the original
 connection, the shim restores the binding to the window's connection after
@@ -592,11 +598,10 @@ After two failed launches with the same configuration, Steam starts without
 the GPU workaround. A different browser build or integration can retry.
 See the [startup recovery instructions](../issue-34-hardening.md#steam-startup-fallback).
 
-A user service verifies the shipped binaries and maintains the
-known WebHelper startup wrapper. Steam verification can replace that wrapper;
-the service restores it and reloads WebHelper if the new browser missed the
-preload. Reload attempts are bounded, and a healthy GPU session resets the
-allowance for the next update. An unknown future wrapper is not overwritten.
+A user service monitors the current browser. Startup recovery invalidates
+the launch token before retrying a browser that loaded the GPU library.
+Steam can check its own files without a service rewriting them afterwards.
+An ordinary Steam download or upgrade can still run in either mode.
 
 This removes the dependency on Steam's JavaScript bundle hashes and CSS class
 names. It does not guarantee compatibility with every future change to Steam,
@@ -627,11 +632,10 @@ units in the updated system slot. Signed desktop packages carry it in the
 existing support-script member, retaining the archive contract used by older
 updaters. Image builds compile the same source as a separate component.
 
-I checked both menus, controller notifications, Float and SPlug on the home
-screen and over a game on the RTX 5060 PC. Both tested client channels were
-smooth and transparent. A full reboot and the Beta-to-Stable transition also
-confirmed automatic recovery after Steam replaced its startup wrapper.
-Gamescope remains the same 3.17.1 build.
+On an RTX 5060, I checked the menus and controller notifications on Steam
+Stable and Beta. On Stable, I also updated from 0.3.4 and rebooted the PC.
+Steam completed full checksum checks on the way to Desktop Mode and back.
+The original WebHelper script remained unchanged. Gamescope remains at 3.17.1.
 
 ### Corrected package validation
 

@@ -34,7 +34,7 @@ maintainer.
 ## Corrected 0.3.2 and the withdrawn first package
 
 The corrected 0.3.2 package fixed the Steam startup path inside Steam Runtime.
-That correction is retained in 0.3.4.
+That correction is retained in 0.3.5.
 Versions 0.2.8 through 0.3.1 can update directly. The corrected desktop package
 was installed from 0.3.1 and booted successfully with Steam client Stable and
 Beta; returning to 0.3.1 was also checked after a full reboot.
@@ -49,6 +49,11 @@ helper deliberately checks for the withdrawn package and is not a general
 rollback tool for every 0.3.2 build.
 
 ## Install an update
+
+Starting with 0.3.5, Game Mode leaves Steam's original WebHelper script
+intact. Steam may still verify files when switching modes. On the way to
+the desktop to update from an older version, Steam may repair its files
+once more. Let that finish before launching the installer updater.
 
 1. Finish any pending SteamOS update and reboot first.
 2. Open **SteamOS NVIDIA Installer Update** in Desktop Mode.
@@ -109,7 +114,7 @@ before you update.
 
 ## Updating from an older installer
 
-For the 0.3.4 release, installed tools 0.2.2 or newer can update directly
+For the 0.3.5 release, installed tools 0.2.2 or newer can update directly
 through the update window, subject to the SteamOS checks below. Tools from 0.1.9 to
 0.2.1 still check the previous repository, whose latest release is 0.2.2: install
 0.2.2 first, which moves the update channel here, and the current release is offered after that.
@@ -118,7 +123,7 @@ extra steps; the sequence below avoids skipped files. Future changes to the
 package format or file list may need a different sequence, described in that
 release's instructions.
 
-In particular, **0.2.8, 0.2.9, 0.3.0, 0.3.1, 0.3.2 and 0.3.3 can update directly to 0.3.4**.
+In particular, **0.2.8, 0.2.9, 0.3.0, 0.3.1, 0.3.2, 0.3.3 and 0.3.4 can update directly to 0.3.5**.
 No intermediate release is needed. The package retains the existing 21-file
 archive contract and embeds the GPU compositor in the signed support script.
 The existing updater installs the payload and recreates its services through

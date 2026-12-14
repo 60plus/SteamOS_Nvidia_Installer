@@ -42,8 +42,14 @@ class SharedHomeStartup(unittest.TestCase):
         self.steam.mkdir(parents=True)
         runtime = self.home / '.local/share/steamos-nvidia/gpu'
         runtime.mkdir(parents=True)
-        shutil.copyfile(SOURCE / 'scripts/gpu-helper.sh', runtime / 'launch')
-        (runtime / 'launch').chmod(0o755)
+        shutil.copyfile(SOURCE / 'scripts/gpu-helper.sh', runtime / 'webhelper-env.bash')
+        self.key = '0123456789abcdef' * 2
+        active = self.home / '.local/state/steamos-nvidia/native-compositor/active-launch'
+        active.parent.mkdir(parents=True)
+        active.write_text(self.key + '\n')
+        # The unmodified vendor script uses dirname on the stock path.
+        shutil.copyfile(shutil.which('dirname'), self.root / 'bin/dirname')
+        (self.root / 'bin/dirname').chmod(0o755)
         # A valid loadable library is enough for this launcher-path check.
         libc = next(Path(p) for p in libraries if Path(p).name == 'libc.so.6')
         shutil.copyfile(libc, runtime / 'steamwebhelper-nv-tfp-vk.so')
@@ -54,12 +60,14 @@ class SharedHomeStartup(unittest.TestCase):
             'printf "arg=%s\\n" "$@"\n')
         (self.steam / 'steamwebhelper').chmod(0o755)
         self.wrapper = self.steam / 'steamwebhelper.sh'
-        self.wrapper.write_bytes(manager.wrapper_bytes())
+        self.wrapper.write_bytes(manager.ORIGINAL_WRAPPER)
         self.wrapper.chmod(0o755)
         self.assertFalse((self.root / 'usr/lib/steamos-nvidia').exists())
 
     def launch(self, *args, session='1'):
-        env = dict(os.environ, HOME='/home/deck', STEAMOS_NVIDIA_GPU_SESSION=session)
+        env = dict(os.environ, HOME='/home/deck', STEAMOS_NVIDIA_GPU_SESSION=session,
+                   STEAMOS_NVIDIA_GPU_LAUNCH=self.key,
+                   BASH_ENV='/home/deck/.local/share/steamos-nvidia/gpu/webhelper-env.bash')
         for key in ('LD_PRELOAD', 'LD_LIBRARY_PATH', 'NVTFP_HELPER', 'NVTFP_SAVED_PRELOAD'):
             env.pop(key, None)
         return subprocess.run(['chroot', str(self.root), '/bin/bash',
@@ -110,13 +118,14 @@ class SharedHomeStartup(unittest.TestCase):
                 self.assertNotIn('-cef-', result.stdout)
                 self.assertNotIn('session=1', result.stdout)
 
-    def test_released_wrapper_fails_but_home_wrapper_starts(self):
+    def test_legacy_host_path_fails_but_unmodified_vendor_script_starts(self):
         self.wrapper.write_bytes(b'#!/bin/bash\nexec /usr/lib/steamos-nvidia/gpu-helper.sh "$@"\n')
         failed = self.launch()
         self.assertEqual(failed.returncode, 127)
         self.assertIn('No such file', failed.stderr)
-        self.wrapper.write_bytes(manager.wrapper_bytes())
+        self.wrapper.write_bytes(manager.ORIGINAL_WRAPPER)
         fixed = self.launch('argument with spaces')
+        self.assertEqual(self.wrapper.read_bytes(), manager.ORIGINAL_WRAPPER)
         self.assertEqual(fixed.returncode, 0, fixed.stderr)
         self.assertIn('preload=/home/deck/.local/share/steamos-nvidia/gpu/steamwebhelper-nv-tfp-vk.so', fixed.stdout)
         self.assertIn('helper=/home/deck/.local/share/steamos-nvidia/gpu/nvtfp-helper', fixed.stdout)
@@ -132,6 +141,40 @@ class SharedHomeStartup(unittest.TestCase):
         result = self.launch('--type=renderer')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('preload=\nhelper=\n', result.stdout)
+
+    def test_game_script_clears_selector_before_starting_another_shell(self):
+        game = self.home / 'start game.sh'
+        game.write_text(
+            '#!/bin/bash\nset -eu\n'
+            '[[ ! -v BASH_ENV && ! -v STEAMOS_NVIDIA_GPU_SESSION && ! -v STEAMOS_NVIDIA_GPU_LAUNCH ]]\n'
+            'unset SteamAppId SteamGameId STEAM_COMPAT_APP_ID\n'
+            'exec /bin/bash "$HOME/.local/share/Steam/steamrt64/steamwebhelper.sh" "$@"\n')
+        for key in ('SteamAppId', 'SteamGameId', 'STEAM_COMPAT_APP_ID'):
+            with self.subTest(marker=key):
+                env = {'HOME': '/home/deck', 'PATH': '/bin', key: '100',
+                       'STEAMOS_NVIDIA_GPU_SESSION': '1', 'STEAMOS_NVIDIA_GPU_LAUNCH': self.key,
+                       'BASH_ENV': '/home/deck/.local/share/steamos-nvidia/gpu/webhelper-env.bash'}
+                result = subprocess.run(
+                    [shutil.which('chroot'), str(self.root), '/bin/bash', '/home/deck/start game.sh', 'a b'],
+                    env=env, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, 'preload=\nhelper=\narg=a b\n')
+
+    def test_no_preload_for_unknown_script_of_the_expected_size(self):
+        edited = manager.ORIGINAL_WRAPPER.replace(b'set -eu', b'set -e ')
+        self.assertNotEqual(edited, manager.ORIGINAL_WRAPPER)
+        self.wrapper.write_bytes(edited)
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('preload=\nhelper=\n', result.stdout)
+        self.assertEqual(self.wrapper.read_bytes(), edited)
+
+    def test_revoked_launch_keeps_original_browser(self):
+        (self.home / '.local/state/steamos-nvidia/native-compositor/active-launch').unlink()
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('preload=\nhelper=\n', result.stdout)
+        self.assertEqual(self.wrapper.read_bytes(), manager.ORIGINAL_WRAPPER)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

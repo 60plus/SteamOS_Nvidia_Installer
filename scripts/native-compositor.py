@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Keep native Steam NVIDIA GPU compositing active across client verification."""
+"""Run the GPU fix in Game Mode without maintaining a modified Steam script."""
 import argparse
 import fcntl
 import hashlib
@@ -158,16 +158,35 @@ def no_browser_deadline(value):
                 and time.monotonic() - attempt['started'] >= START_TIMEOUT)
 
 
-def startup_succeeded():
+def startup_succeeded(launch):
     with guard_lock():
+        if not launch or launch != session_id():
+            return
         value = startup_state()
         value.update(failures=0, attempt=None)
         value.pop('reason', None)
         save('startup.json', value)
 
 
-def fallback(reason, browser=None):
+def session_id():
+    try:
+        data, _ = read_owned(STATE / 'active-launch', 64)
+    except FileNotFoundError:
+        return ''
+    return data[:32].decode('ascii') if re.fullmatch(rb'[a-f0-9]{32}\n', data) else ''
+
+
+def disarm():
+    # The client may keep its original environment for the rest of the session.
+    # A new browser must start stock even in that case.
+    (STATE / 'active-launch').unlink(missing_ok=True)
+
+
+def fallback(reason, browser=None, *, launch=None):
     with guard_lock():
+        if launch is not None and (not launch or launch != session_id()):
+            return  # a new session superseded this observation
+        disarm()
         value = startup_state()
         attempt = value.get('attempt')
         if not attempt or not attempt['counted']:
@@ -175,13 +194,9 @@ def fallback(reason, browser=None):
         if attempt:
             attempt['counted'] = True
         value['reason'] = reason
-        try:
-            save('startup.json', value)
-        finally:
-            restore_vendor_wrapper()
-    # Only the browser we observed may be reloaded, never a game or all Steam
-    # processes. The restored vendor wrapper starts without our preload.
-    if browser:
+        save('startup.json', value)
+    # A stock browser is already in the requested state. Never restart it.
+    if browser and browser.get('shim'):
         browser_reload(browser)
     status = {'mode': 'vendor', 'phase': 'stock-fallback', 'reason': reason,
               'failures': value['failures'], 'held': value['failures'] >= FAILURE_LIMIT,
@@ -214,19 +229,6 @@ def classify_wrapper(data):
     return 'unknown'
 
 
-def ensure_wrapper():
-    data, mode = read_owned(WRAPPER, 16384)
-    kind = classify_wrapper(data)
-    if kind == 'unknown':
-        raise ValueError('Unreviewed Steam wrapper; kept unchanged')
-    if kind in ('vendor', 'managed-host-path'):
-        if read_owned(WRAPPER, 16384)[0] != data:
-            return False
-        atomic(WRAPPER, wrapper_bytes(), mode)
-        return True
-    return False
-
-
 def verify_payload():
     manifest = json.loads((ARTIFACT / 'native-compositor-build.json').read_text())
     expected_names = {'steamwebhelper-nv-tfp-vk.so', 'nvtfp-helper'}
@@ -242,7 +244,8 @@ def verify_payload():
     helper = BASE / 'gpu-helper.sh'
     if helper.is_symlink():
         raise ValueError('Unexpected GPU helper symlink')
-    payload['launch'] = helper.read_bytes()
+    # Never source the executable "launch" from an earlier install as BASH_ENV.
+    payload['webhelper-env.bash'] = helper.read_bytes()
     return payload
 
 
@@ -255,9 +258,9 @@ def ensure_runtime():
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         raise ValueError('Unexpected native GPU runtime directory')
     RUNTIME.chmod(0o700)
-    for name in ('steamwebhelper-nv-tfp-vk.so', 'nvtfp-helper', 'launch'):
+    for name in payload:
         path = RUNTIME / name
-        mode = 0o644 if name.endswith('.so') else 0o755
+        mode = 0o600 if name.endswith('.bash') else (0o644 if name.endswith('.so') else 0o755)
         try:
             current, current_mode = read_owned(path)
         except FileNotFoundError:
@@ -269,12 +272,18 @@ def ensure_runtime():
 
 
 def restore_vendor_wrapper():
+    """One-way migration of exact project files. Never patch a Valve file."""
     try:
         data, mode = read_owned(WRAPPER, 16384)
     except FileNotFoundError:
-        return
-    if classify_wrapper(data) in ('managed', 'managed-host-path'):
+        return True  # first Steam bootstrap, checked again at browser startup
+    kind = classify_wrapper(data)
+    if kind in ('managed', 'managed-host-path'):
+        if read_owned(WRAPPER, 16384) != (data, mode):
+            return False
         atomic(WRAPPER, ORIGINAL_WRAPPER, mode)
+        return True
+    return kind == 'vendor'
 
 
 def process_snapshot():
@@ -293,6 +302,7 @@ def process_snapshot():
             fields = (p / 'stat').read_text().rsplit(')', 1)[1].split()
             found.append({'pid': int(p.name), 'start': fields[19], 'parent': parent, 'type': kind,
                           'managed_session': env.get(b'STEAMOS_NVIDIA_GPU_SESSION') == b'1',
+                          'launch': os.fsdecode(env.get(b'STEAMOS_NVIDIA_GPU_LAUNCH', b'')),
                           'shim': str(RUNTIME / 'steamwebhelper-nv-tfp-vk.so') in maps,
                           'xcomposite': b'-use_xcomposite_workaround' in args})
         except (OSError, ValueError, IndexError):
@@ -333,30 +343,27 @@ def _prepare_launch():
     restored = migration.restore(STEAM)
     if restored:
         save('migration.json', {'restored': restored, 'updated': time.time()})
-    try:
-        ensure_wrapper()
-    except FileNotFoundError:
-        pass  # Steam Runtime may not have been unpacked by the bootstrap yet.
 
 
 def prepare_launch():
-    try:
-        with guard_lock():
-            value = startup_state()
-            if value['failures'] >= FAILURE_LIMIT:
-                restore_vendor_wrapper()
-                save('status.json', {'mode': 'vendor', 'phase': 'stock-fallback',
-                                    'reason': value.get('reason'), 'held': True, 'updated': time.time()})
-                return False
-            _prepare_launch()
-            # The runtime may just have been unpacked while preparing it.
-            begin_attempt(startup_state())
+    with guard_lock():
+        disarm()
+        if not restore_vendor_wrapper():
+            report_problem('unrecognized-or-changing-steam-script')
+            return False
+        if os.environ.get('BASH_ENV'):
+            report_problem('existing-bash-environment')
+            return False
+        value = startup_state()
+        if value['failures'] >= FAILURE_LIMIT:
+            save('status.json', {'mode': 'vendor', 'phase': 'stock-fallback',
+                                 'reason': value.get('reason'), 'held': True, 'updated': time.time()})
+            return False
+        _prepare_launch()
+        value = startup_state()
+        begin_attempt(value)
+        atomic(STATE / 'active-launch', (value['attempt']['id'] + '\n').encode('ascii'))
         return True
-    except Exception:
-        # A failed preparation must not leave a known broken startup wrapper.
-        # The launcher can then start the vendor UI and report the GPU error.
-        restore_vendor_wrapper()
-        raise
 
 
 def report_problem(reason):
@@ -378,9 +385,7 @@ def watch():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         previous = None
         since = time.monotonic()
-        attempts = {}
         last = None
-        unknown_since = None
         healthy_since = None
         health_accepted = False
         browser_seen_at = time.time()
@@ -388,10 +393,11 @@ def watch():
             try:
                 with guard_lock():
                     value = startup_state()
+                    launch = session_id()
                 if value['failures'] >= FAILURE_LIMIT:
-                    restore_vendor_wrapper()
                     return
-                mains = [p for p in process_snapshot() if p['type'] == 'main' and p['managed_session']]
+                mains = [p for p in process_snapshot() if p['type'] == 'main' and p['managed_session']
+                         and p['launch'] == launch] if launch else []
                 status = {'mode': 'native', 'phase': 'waiting-for-game-mode'}
                 if len(mains) == 1:
                     p = mains[0]
@@ -404,17 +410,6 @@ def watch():
                         browser_seen_at = time.time()
                     status.update({'pid': p['pid'], 'phase': 'starting'})
                     if time.monotonic() - since >= 2:
-                        try:
-                            replaced = ensure_wrapper()
-                            unknown_since = None
-                        except ValueError:
-                            if unknown_since is None:
-                                unknown_since = time.monotonic()
-                            if time.monotonic() - unknown_since > 15:
-                                raise
-                            save('status.json', {'mode': 'native', 'phase': 'waiting-for-wrapper-verification', 'updated': time.time()})
-                            time.sleep(2)
-                            continue
                         if p['shim']:
                             health = health_for(p['pid'])
                             if health and not browser_seen_at - 5 <= health['updated'] <= time.time() + 5:
@@ -423,36 +418,28 @@ def watch():
                                 if health_accepted:
                                     report_problem('gpu-copy-error')
                                 else:
-                                    fallback('gpu-copy-error', p)
+                                    fallback('gpu-copy-error', p, launch=launch)
                                 return
                             status.update({'phase': 'active' if health and health['gpu'] else 'waiting-for-first-gpu-copy', 'health': health})
                             if health and health['gpu']:
-                                attempts[p['parent']] = 0
                                 if healthy_since is None:
                                     healthy_since = time.monotonic()
                                 if not health_accepted and time.monotonic() - healthy_since >= STABLE_SECONDS:
-                                    startup_succeeded()
+                                    startup_succeeded(launch)
                                     health_accepted = True
                             if (not health or not health['gpu']) and time.monotonic() - since > 120:
-                                fallback('missing-gpu-health', p)
+                                fallback('missing-gpu-health', p, launch=launch)
                                 return
                         else:
-                            parent = p['parent']
-                            if attempts.get(parent, 0) >= 2:
-                                fallback('browser-reload-limit', p)
-                                return
-                            attempts[parent] = attempts.get(parent, 0) + 1
-                            if browser_reload(p):
-                                status.update({'phase': 'reloading-after-steam-verification', 'reloads': attempts[parent]})
-                                save('last-repair.json', {'pid': p['pid'], 'time': time.time(), 'wrapper_replaced': replaced})
-                                previous = None
+                            fallback('browser-started-without-gpu', p, launch=launch)
+                            return
                 elif len(mains) > 1:
                     status['phase'] = 'waiting-for-single-main-browser'
                 else:
                     previous = None
                     healthy_since = None
-                    if no_browser_deadline(value):
-                        fallback('main-browser-did-not-start')
+                    if launch and no_browser_deadline(value):
+                        fallback('main-browser-did-not-start', launch=launch)
                         return
                 if status != last:
                     save('status.json', {'updated': time.time(), **status})

@@ -31,9 +31,9 @@ contains a rule copied from recovery. Other sudo rules are not changed.
 ## Steam startup fallback
 
 The supervisor records failed startup attempts in the Steam user's state
-directory. An observed startup failure restores only a recognised managed
-wrapper to the original Valve wrapper. It may restart the exact observed main
-web helper, never games or all Steam processes.
+directory. Since 0.3.5, a failed launch invalidates the session token.
+Only the main WebHelper that loaded the library can be restarted by this
+fallback. A browser already running without the library stays open.
 
 Two failed launches of the same configuration hold GPU injection off on later
 starts. A changed Steam browser or integration permits a new attempt. A healthy
